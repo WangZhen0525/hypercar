@@ -34,6 +34,17 @@ class UpdateCenterTest {
         .put("assets", JSONArray().put(JSONObject().put("name", "debug.apk")).put(asset))
     private val info = checkNotNull(UpdateCenter.parseRelease(release))
 
+    @Test fun upstreamVersionIsDisplayOnlyAndIndependentOfF52Tags() {
+        val path = "/fw867/hypercar/releases/tag/"
+        assertEquals("0.1.0.701", UpdateCenter.upstreamTag("https://github.com" + path + "v0.1.0.701"))
+        assertEquals("0.1.0.702", UpdateCenter.upstreamTag(path + "v0.1.0.702"))
+        assertNull(UpdateCenter.f52Release(JSONArray().put(JSONObject().put("tag_name", "v0.1.0.701"))))
+        assertNull(UpdateCenter.upstreamTag(path + "f52-v0.1.0.704"))
+        assertNull(UpdateCenter.upstreamTag("https://example.com" + path + "v0.1.0.701"))
+        assertNull(UpdateCenter.upstreamTag(path + "v0.1.0.702-beta"))
+        assertNull(UpdateCenter.upstreamTag(null))
+    }
+
     @Test fun f52OnlyOffersVerifiedForkAssetsIncludingPrereleases() {
         fun candidate(version: String, repo: String = UpdateCenter.F52_REPO, digest: String = "sha256:$hash"): JSONObject {
             val key = "f52-v$version"

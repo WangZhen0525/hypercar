@@ -152,7 +152,11 @@ private fun Header(
         AlertDialog(
             onDismissRequest = { certificates = emptyList() },
             title = { Text(stringResource(R.string.phone_export_cert_title)) },
-            text = { Text(stringResource(R.string.phone_export_cert_hint, certificates.size, SUPPORT_EMAIL)) },
+            text = {
+                Text(if (io.github.hypercar.session.f52Build)
+                    "本次运行记录了 ${certificates.size} 份验证失败的车机证书，可能包含设备唯一标识。请妥善保管导出的文件，勿公开上传。"
+                else stringResource(R.string.phone_export_cert_hint, certificates.size, SUPPORT_EMAIL))
+            },
             confirmButton = {
                 TextButton(onClick = {
                     HyperCarRepo.exportLogs(certificates)

@@ -30,6 +30,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import io.github.hypercar.session.f52Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -103,14 +105,14 @@ fun AboutScreen(modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.width(14.dp))
             Column {
                 Text(
-                    text = "HyperCar",
+                    text = if (f52Build) "HyperCar F52" else "HyperCar",
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontFamily = FontFamily.Monospace,
                     ),
                     color = TextPrimary,
                 )
                 Text(
-                    text = stringResource(R.string.phone_about_summary),
+                    text = if (f52Build) "宝马 F52 · 小米 17\nCarWith 无线投屏" else stringResource(R.string.phone_about_summary),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                 )
@@ -121,7 +123,17 @@ fun AboutScreen(modifier: Modifier = Modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionLabel(text = stringResource(R.string.phone_version))
             GlassPanel(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-                InfoRow(label = stringResource(R.string.phone_installed_version_label), value = UpdateCenter.currentVersion)
+                if (f52Build) {
+                    val upstream by UpdateCenter.upstreamVersion.collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { UpdateCenter.refreshUpstream(context) }
+                    InfoRow(label = "F52 当前版本", value = UpdateCenter.currentVersion)
+                    InfoRow(label = "原作者最新正式版", value = upstream) {
+                        openUrl(context, UpdateCenter.UPSTREAM_LATEST)
+                    }
+                    InfoRow(label = "本版基于上游", value = UpdateCenter.F52_BASE)
+                } else {
+                    InfoRow(label = stringResource(R.string.phone_installed_version_label), value = UpdateCenter.currentVersion)
+                }
                 InfoRow(label = "versionCode", value = UpdateCenter.currentBuild.toString(), emphasizeClick = false) {
                     if (!SettingsStore.developerMenuVisible) {
                         val now = SystemClock.uptimeMillis()
@@ -142,22 +154,29 @@ fun AboutScreen(modifier: Modifier = Modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionLabel(text = stringResource(R.string.phone_about))
             GlassPanel(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-                InfoRow(label = stringResource(R.string.phone_author), value = "fw867")
-                InfoRow(label = stringResource(R.string.phone_email), value = SUPPORT_EMAIL) {
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$SUPPORT_EMAIL")))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("Email", SUPPORT_EMAIL))
-                        Toast.makeText(context, R.string.phone_email_copied, Toast.LENGTH_SHORT).show()
+                if (f52Build) {
+                    InfoRow(label = "F52 版作者", value = UpdateCenter.F52_REPO.substringBefore('/'))
+                    InfoRow(label = "原项目", value = "fw867/hypercar") {
+                        openUrl(context, "https://github.com/fw867/hypercar")
+                    }
+                } else {
+                    InfoRow(label = stringResource(R.string.phone_author), value = "fw867")
+                    InfoRow(label = stringResource(R.string.phone_email), value = SUPPORT_EMAIL) {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$SUPPORT_EMAIL")))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            context.getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText("Email", SUPPORT_EMAIL))
+                            Toast.makeText(context, R.string.phone_email_copied, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
                 InfoRow(
                     label = stringResource(R.string.phone_source_repository),
-                    value = if (io.github.hypercar.session.f52Build) "github.com/${UpdateCenter.F52_REPO}" else "github.com/fw867/hypercar",
-                    onClick = { openUrl(context, if (io.github.hypercar.session.f52Build) "https://github.com/${UpdateCenter.F52_REPO}/tree/f52" else "https://github.com/fw867/hypercar") },
+                    value = if (f52Build) UpdateCenter.F52_REPO else "github.com/fw867/hypercar",
+                    onClick = { openUrl(context, if (f52Build) "https://github.com/${UpdateCenter.F52_REPO}/tree/f52" else "https://github.com/fw867/hypercar") },
                 )
-                InfoRow(label = stringResource(R.string.phone_update_source), value = if (io.github.hypercar.session.f52Build) "F52 · ${UpdateCenter.F52_REPO}" else "GitHub Releases")
+                InfoRow(label = stringResource(R.string.phone_update_source), value = if (f52Build) "F52 · GitHub Releases" else "GitHub Releases")
             }
         }
 
@@ -229,7 +248,8 @@ fun AboutScreen(modifier: Modifier = Modifier) {
                     )
 
                     UpdateUiState.Idle -> Text(
-                        text = stringResource(R.string.phone_update_source_hint),
+                        text = if (f52Build) "仅更新 F52 版。安装前会校验签名和文件完整性。"
+                            else stringResource(R.string.phone_update_source_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         maxLines = 2,
@@ -240,7 +260,10 @@ fun AboutScreen(modifier: Modifier = Modifier) {
                 Spacer(modifier = Modifier.height(10.dp))
                 CapsuleButton(
                     text = if (checking) stringResource(R.string.phone_checking) else stringResource(R.string.phone_check_for_updates),
-                    onClick = { UpdateCenter.check(context) },
+                    onClick = {
+                        UpdateCenter.check(context)
+                        if (f52Build) UpdateCenter.refreshUpstream(context, force = true)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !checking,
                     filled = false,

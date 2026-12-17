@@ -61,6 +61,7 @@ sealed interface UpdateUiState {
 object UpdateCenter {
 
     internal const val F52_REPO = "WangZhen0525/hypercar"
+    internal const val F52_BASE = "0.1.0.701"
     private const val F52_API = "https://api.github.com/repos/$F52_REPO/releases?per_page=30"
     private const val API = "https://api.github.com/repos/fw867/hypercar/releases/latest"
     private const val PREFS = "hypercar_update"
@@ -148,6 +149,67 @@ object UpdateCenter {
         } catch (e: Exception) {
             UpdateUiState.Failed(e.message ?: "检查失败")
         }
+
+    // Never turn an upstream version into an install offer or block the F52 check.
+    private val _upstreamVersion = MutableStateFlow("查询中…")
+    internal val upstreamVersion: StateFlow<String> = _upstreamVersion
+    private var upstreamJob: kotlinx.coroutines.Job? = null
+    private var upstreamCheckedAt: Long? = null
+
+    internal fun refreshUpstream(context: Context, force: Boolean = false) {
+        if (!f52Build || upstreamJob?.isActive == true) return
+        val app = context.applicationContext
+        val cache = prefs(app)
+        val now = System.currentTimeMillis()
+        val saved = cache.getString("upstream_version", null)
+        val last = cache.getLong("upstream_checked_at", 0L)
+        if (!force) {
+            if (saved != null && now - last in 0L until AUTO_CHECK_INTERVAL_MS) {
+                _upstreamVersion.value = saved
+                return
+            }
+            if (upstreamCheckedAt?.let { now - it in 0L until 60_000L } == true) return
+        }
+        upstreamCheckedAt = now
+        _upstreamVersion.value = "查询中…"
+        upstreamJob = scope.launch {
+            val version = try {
+                fetchUpstreamTag(app)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (version != null) {
+                cache.edit().putString("upstream_version", version)
+                    .putLong("upstream_checked_at", System.currentTimeMillis()).apply()
+            }
+            _upstreamVersion.value = version ?: saved?.let { "$it（上次查询）" } ?: "暂未获取"
+        }
+    }
+
+    // The public latest-release link redirects to a tag without spending the APK feed's API quota.
+    internal const val UPSTREAM_LATEST = "https://github.com/fw867/hypercar/releases/latest"
+
+    private suspend fun fetchUpstreamTag(context: Context): String? = withContext(Dispatchers.IO) {
+        val conn = io.github.hypercar.net.InternetRoute.open(context, UPSTREAM_LATEST)
+        try {
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.requestMethod = "HEAD"
+            if (conn.responseCode !in 300..399) return@withContext null
+            upstreamTag(conn.getHeaderField("Location"))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    internal fun upstreamTag(location: String?): String? {
+        val path = "/fw867/hypercar/releases/tag/"
+        val target = location?.removePrefix("https://github.com") ?: return null
+        if (!target.startsWith(path)) return null
+        return releaseAsset(target.removePrefix(path), 0, null, f52 = false)?.version
+    }
 
     private suspend fun fetchLatest(context: Context): ReleaseInfo? = withContext(Dispatchers.IO) {
         // 会话期间进程被绑到车机热点（无外网）——必须挑一条真有外网的网络，
