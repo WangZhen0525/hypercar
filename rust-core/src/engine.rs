@@ -107,6 +107,14 @@ pub struct EngineConfig {
     #[serde(default)]
     pub independent_navigation_audio: bool,
     #[serde(default)]
+    pub f52_receiver_duck: bool,
+    #[serde(default)]
+    pub f52_native_hfp: bool,
+    #[serde(default)]
+    pub f52_full_nav: bool,
+    #[serde(default)]
+    pub f52_audio_only: bool,
+    #[serde(default)]
     pub audio_codec: String,
     #[serde(default)]
     pub video_codec: String,
@@ -343,10 +351,18 @@ pub async fn run_engine(
     let video_queue_observer = video_rx.observer();
     let (audio_tx, audio_rx) = mpsc::unbounded_channel::<SourceEvent>();
     let fallback_audio_tx=audio_tx.clone();
-    let auxiliary_input = Arc::new(crate::aux_audio::Input::for_session(
+    let mut auxiliary = crate::aux_audio::Input::for_session(
         cfg.carlife_source && !cfg.system_carlife_source,
         cfg.head_unit_profile == "bmw_id85" && cfg.independent_navigation_audio,
-    ));
+    );
+    auxiliary.f52_receiver_duck = crate::f52_navigation::enabled(cfg.f52_receiver_duck,
+        &cfg.head_unit_profile, cfg.carlife_source && !cfg.system_carlife_source,
+        cfg.independent_navigation_audio, &cfg.audio_codec);
+    if cfg.f52_receiver_duck {
+        emit_log(&format!("F52-NAV: requested=true receiverDuck={} monoNs={}",
+            auxiliary.f52_receiver_duck, crate::timing::monotonic_nanos()));
+    }
+    let auxiliary_input = Arc::new(auxiliary);
 
     // ---- CarWith 模式：把本机 CarLife（CarWith）的 H.264 / PCM 灌进同一条事件流 ----
     // 与自绘 UI 的区别只在"源"：视频帧来源换成 CarLife 的 8240 通道，音频换成 9240/9241/9242。
@@ -716,6 +732,9 @@ pub async fn run_engine(
         keep_alive_stats: cfg.keep_alive_stats,
         request_receiver_stats: cfg.request_receiver_stats,
         bmw_box_bootstrap: cfg.bmw_box_bootstrap,
+        f52_native_hfp: cfg.f52_native_hfp && cfg.carlife_source && !cfg.system_carlife_source && cfg.head_unit_profile == "bmw_id85",
+        f52_route: crate::f52_navigation::RoutePolicy::for_session(&cfg.head_unit_profile,
+            cfg.carlife_source && !cfg.system_carlife_source, cfg.f52_full_nav, cfg.f52_audio_only),
         skip_bluetooth_handoff: cfg.skip_bluetooth_handoff,
         cadillac_bluetooth_handoff: cfg.cadillac_bluetooth_handoff,
         m2pro_bluetooth_handoff: cfg.m2pro_bluetooth_handoff,
@@ -2373,6 +2392,7 @@ mod video_pump_tests {
         });
         let config: EngineConfig = serde_json::from_value(json.clone()).unwrap();
         assert!(!config.independent_navigation_audio);
+        assert!(!config.f52_receiver_duck);
         assert!(config.enable_audio);
 
         json["independent_navigation_audio"] = serde_json::json!(true);

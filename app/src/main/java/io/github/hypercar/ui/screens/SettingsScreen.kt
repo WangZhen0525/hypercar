@@ -1,6 +1,7 @@
 @file:Suppress("DEPRECATION")   // 平台 API / 旧图标名已废弃但当前无替代，统一在此抑制
 package io.github.hypercar.ui.screens
 
+import io.github.hypercar.session.f52Build
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -198,10 +199,12 @@ fun SettingsScreen(
                             HorizontalDivider(color = StrokeGlass.copy(alpha = 0.5f))
                             SettingsMenuItem(stringResource(R.string.phone_display_and_sound), stringResource(R.string.phone_display_settings_summary)) { open(SettingsPage.Display) }
                             HorizontalDivider(color = StrokeGlass.copy(alpha = 0.5f))
-                            SettingsMenuItem(stringResource(R.string.phone_projection_apps), stringResource(R.string.phone_selected_apps_count, CarUiSettings.projectionPackages.size)) {
-                                showProjectionApps = true
+                            if (!f52Build) {
+                                SettingsMenuItem(stringResource(R.string.phone_projection_apps), stringResource(R.string.phone_selected_apps_count, CarUiSettings.projectionPackages.size)) {
+                                    showProjectionApps = true
+                                }
+                                HorizontalDivider(color = StrokeGlass.copy(alpha = 0.5f))
                             }
-                            HorizontalDivider(color = StrokeGlass.copy(alpha = 0.5f))
                             SettingsMenuItem(stringResource(R.string.phone_appearance), stringResource(R.string.phone_appearance_settings_summary)) { open(SettingsPage.Appearance) }
                             HorizontalDivider(color = StrokeGlass.copy(alpha = 0.5f))
                             SettingsMenuItem(stringResource(R.string.phone_permissions_and_background), stringResource(R.string.phone_permission_settings_summary)) { open(SettingsPage.Permissions) }
@@ -228,7 +231,7 @@ fun SettingsScreen(
                             title = stringResource(R.string.phone_projection_source), compact = true)
                         AudioSection()
                         ResolutionSection()
-                        ScreenResourceSection()
+                        if (!f52Build) ScreenResourceSection()
                     }
                     SettingsPage.Permissions -> {
                         PermissionSettingsSection()
@@ -1143,66 +1146,74 @@ private fun ResolutionSection() {
         GlassPanel(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         ) {
-            Text(
-                text = stringResource(R.string.phone_fallback_resolution_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = widthText,
-                    onValueChange = { s ->
-                        widthText = s.filter { it.isDigit() }.take(5)
-                        widthText.toIntOrNull()?.let { if (it >= 320) SettingsStore.videoWidth = it }
-                    },
-                    label = { Text(stringResource(R.string.phone_width), style = MaterialTheme.typography.labelMedium) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
+            if (f52Build) {
+                Text("分辨率跟随车机，未上报时使用默认值", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            } else {
+                Text(
+                    text = stringResource(R.string.phone_fallback_resolution_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
                 )
-                OutlinedTextField(
-                    value = heightText,
-                    onValueChange = { s ->
-                        heightText = s.filter { it.isDigit() }.take(5)
-                        heightText.toIntOrNull()?.let { if (it >= 240) SettingsStore.videoHeight = it }
-                    },
-                    label = { Text(stringResource(R.string.phone_height), style = MaterialTheme.typography.labelMedium) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = {
-                        SettingsStore.videoWidth = SettingsStore.DEFAULT_VIDEO_WIDTH
-                        SettingsStore.videoHeight = SettingsStore.DEFAULT_VIDEO_HEIGHT
-                        widthText = SettingsStore.DEFAULT_VIDEO_WIDTH.toString()
-                        heightText = SettingsStore.DEFAULT_VIDEO_HEIGHT.toString()
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.phone_restore_defaults), style = MaterialTheme.typography.labelMedium)
+                    OutlinedTextField(
+                        value = widthText,
+                        onValueChange = { s ->
+                            widthText = s.filter { it.isDigit() }.take(5)
+                            widthText.toIntOrNull()?.let { if (it >= 320) SettingsStore.videoWidth = it }
+                        },
+                        label = { Text(stringResource(R.string.phone_width), style = MaterialTheme.typography.labelMedium) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = heightText,
+                        onValueChange = { s ->
+                            heightText = s.filter { it.isDigit() }.take(5)
+                            heightText.toIntOrNull()?.let { if (it >= 240) SettingsStore.videoHeight = it }
+                        },
+                        label = { Text(stringResource(R.string.phone_height), style = MaterialTheme.typography.labelMedium) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            SettingsStore.videoWidth = SettingsStore.DEFAULT_VIDEO_WIDTH
+                            SettingsStore.videoHeight = SettingsStore.DEFAULT_VIDEO_HEIGHT
+                            widthText = SettingsStore.DEFAULT_VIDEO_WIDTH.toString()
+                            heightText = SettingsStore.DEFAULT_VIDEO_HEIGHT.toString()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text(stringResource(R.string.phone_restore_defaults), style = MaterialTheme.typography.labelMedium)
+                    }
                 }
+                Spacer(modifier = Modifier.height(12.dp))
             }
-            Spacer(modifier = Modifier.height(12.dp))
             FpsSegment(fps) { selected ->
                 fps = selected
                 SettingsStore.videoFps = selected
             }
             Spacer(modifier = Modifier.height(12.dp))
-            Text(stringResource(R.string.phone_video_codec_next_connection), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            AdaptiveChoiceGroup(
-                options = listOf("h264" to "H.264", "hevc" to stringResource(R.string.phone_prefer_hevc)),
-                selected = videoCodec,
-                onSelect = { videoCodec = it; SettingsStore.videoCodec = it },
-                labelStyle = MaterialTheme.typography.labelMedium,
-            )
-            Text(stringResource(R.string.phone_hevc_fallback_hint),
-                style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            if (f52Build) {
+                Text("视频编码固定为 H.264", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            } else {
+                Text(stringResource(R.string.phone_video_codec_next_connection), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                AdaptiveChoiceGroup(
+                    options = listOf("h264" to "H.264", "hevc" to stringResource(R.string.phone_prefer_hevc)),
+                    selected = videoCodec,
+                    onSelect = { videoCodec = it; SettingsStore.videoCodec = it },
+                    labelStyle = MaterialTheme.typography.labelMedium,
+                )
+                Text(stringResource(R.string.phone_hevc_fallback_hint),
+                    style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
 
         }
     }
@@ -1320,15 +1331,59 @@ private fun AudioSection() {
         Text(stringResource(R.string.phone_audio_format_hint),
             style = MaterialTheme.typography.bodySmall, color = TextSecondary,
             modifier = Modifier.padding(vertical = 10.dp))
-        SwitchRow(
-            title = stringResource(R.string.phone_separate_navigation_audio_channel),
-            subtitle = stringResource(R.string.phone_navigation_audio_hint),
-            checked = independentNavigationAudio,
-            onCheckedChange = {
-                SettingsStore.independentNavigationAudio = it
-                independentNavigationAudio = it
-            },
-        )
+        if (f52Build) {
+            if (SettingsStore.headUnitProfileId == "bmw_id85" && SettingsStore.carSource == "carwith") {
+                var native by remember { mutableStateOf(SettingsStore.f52NativeHfp) }
+                var routePolicy by remember { mutableStateOf(SettingsStore.f52RoutePolicy) }
+                SwitchRow(
+                    title = "宝马原生蓝牙免提 · 实验",
+                    subtitle = "投屏时不请求宝马关闭蓝牙。需在系统中连好电话音频。若回连异常，关闭后重连。",
+                    checked = native,
+                    onCheckedChange = { native = it; SettingsStore.f52NativeHfp = it },
+                )
+                Text("宝马导航兼容模式 · 重连后生效", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Spacer(Modifier.height(8.dp))
+                AdaptiveChoiceGroup(
+                    options = listOf("standard" to "标准", "full" to "完整声明", "audio" to "仅导航音频"),
+                    selected = routePolicy,
+                    onSelect = { routePolicy = it; SettingsStore.f52RoutePolicy = it },
+                    labelStyle = MaterialTheme.typography.labelMedium,
+                )
+                Text(when (routePolicy) {
+                    "full" -> "701 实验方案。路线变化时一并声明当前屏幕和音频状态。"
+                    "audio" -> "702 实验方案。跳过路线状态声明，可能影响仪表提示。下方选宝马实验并使用 PCM 测试独立音量。"
+                    else -> "700 标准方案。开始和结束导航时单独声明导航状态。"
+                }, style = MaterialTheme.typography.bodySmall, color = TextSecondary,
+                    modifier = Modifier.padding(vertical = 10.dp))
+            }
+            var mode by remember { mutableStateOf(SettingsStore.f52NavigationMode) }
+            Text("导航播报 · 重新连接后生效", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Spacer(Modifier.height(8.dp))
+            AdaptiveChoiceGroup(
+                options = listOf("mix" to "混音", "independent" to "原版独立", "bmw" to "宝马实验"),
+                selected = mode,
+                onSelect = { mode = it; SettingsStore.f52NavigationMode = it },
+                labelStyle = MaterialTheme.typography.labelMedium,
+            )
+            val eligible = SettingsStore.headUnitProfileId == "bmw_id85" && codec == "pcm"
+            Text(when {
+                mode == "mix" -> "日常推荐。导航和音乐共用主声道。"
+                mode == "independent" -> "原版独立声道，用于对照。若导航无声，请切回混音并重连。"
+                !eligible -> "请先选 BMW ID7–ID8.5 档案及 PCM，否则沿用原版独立声道。"
+                else -> "由宝马处理音乐避让。若独立播报无声，可切回混音并重连。"
+            }, style = MaterialTheme.typography.bodySmall, color = if (mode == "mix") TextSecondary else AmberWarning,
+                modifier = Modifier.padding(vertical = 10.dp))
+        } else {
+            SwitchRow(
+                title = stringResource(R.string.phone_separate_navigation_audio_channel),
+                subtitle = stringResource(R.string.phone_navigation_audio_hint),
+                checked = independentNavigationAudio,
+                onCheckedChange = {
+                    SettingsStore.independentNavigationAudio = it
+                    independentNavigationAudio = it
+                },
+            )
+        }
         SwitchRow(
             title = stringResource(R.string.phone_car_ringtone),
             subtitle = stringResource(R.string.phone_car_ringtone_hint),
@@ -1486,6 +1541,24 @@ fun CarSourceSection(
         io.github.hypercar.settings.SettingsRevision.bump()
         HyperCarRepo.log("STARTUP: 画面来源=$source，重新检查启动条件")
         onRefreshSetup()
+    }
+    if (f52Build) {
+        GlassPanel(contentPadding = PaddingValues(16.dp)) {
+            Text("F52 · CarWith", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            if (carWithLabel == null) {
+                Text(stringResource(R.string.phone_carwith_unavailable), color = AmberWarning)
+            } else {
+                if (current != "carwith") {
+                    CapsuleButton(stringResource(R.string.phone_select_carwith, carWithLabel),
+                        onClick = { selectSource("carwith") }, enabled = !connected, modifier = Modifier.fillMaxWidth())
+                } else {
+                    Text(stringResource(R.string.phone_carwith_scaling_hint, carWithLabel),
+                        style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+                if (carWithProvider == CarWithSourceProvider.Xiaomi) CarWithSettingsShortcut()
+            }
+        }
+        return
     }
     if (compact) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

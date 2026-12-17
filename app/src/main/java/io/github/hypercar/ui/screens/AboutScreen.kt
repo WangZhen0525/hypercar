@@ -154,10 +154,10 @@ fun AboutScreen(modifier: Modifier = Modifier) {
                 }
                 InfoRow(
                     label = stringResource(R.string.phone_source_repository),
-                    value = "github.com/fw867/hypercar",
-                    onClick = { openUrl(context, "https://github.com/fw867/hypercar") },
+                    value = if (io.github.hypercar.session.f52Build) "github.com/${UpdateCenter.F52_REPO}" else "github.com/fw867/hypercar",
+                    onClick = { openUrl(context, if (io.github.hypercar.session.f52Build) "https://github.com/${UpdateCenter.F52_REPO}/tree/f52" else "https://github.com/fw867/hypercar") },
                 )
-                InfoRow(label = stringResource(R.string.phone_update_source), value = "GitHub Releases")
+                InfoRow(label = stringResource(R.string.phone_update_source), value = if (io.github.hypercar.session.f52Build) "F52 · ${UpdateCenter.F52_REPO}" else "GitHub Releases")
             }
         }
 

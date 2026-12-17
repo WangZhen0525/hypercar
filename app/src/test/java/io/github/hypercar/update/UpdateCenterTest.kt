@@ -34,6 +34,25 @@ class UpdateCenterTest {
         .put("assets", JSONArray().put(JSONObject().put("name", "debug.apk")).put(asset))
     private val info = checkNotNull(UpdateCenter.parseRelease(release))
 
+    @Test fun f52OnlyOffersVerifiedForkAssetsIncludingPrereleases() {
+        fun candidate(version: String, repo: String = UpdateCenter.F52_REPO, digest: String = "sha256:$hash"): JSONObject {
+            val key = "f52-v$version"
+            val file = "HyperCar-F52-$version.apk"
+            val asset = JSONObject().put("name", file).put("size", 3).put("digest", digest)
+                .put("browser_download_url", "https://github.com/$repo/releases/download/$key/$file")
+            return JSONObject().put("tag_name", key).put("prerelease", true).put("assets", JSONArray().put(asset))
+        }
+        val items = JSONArray().put(release).put(candidate("0.1.0.800", "fw867/hypercar"))
+            .put(candidate("0.1.0.900", digest = "")).put(candidate("0.1.0.901").put("draft", true))
+        assertNull(UpdateCenter.f52Release(items))
+        val offer = checkNotNull(UpdateCenter.f52Release(items.put(candidate("0.1.0.704")).put(candidate("0.1.0.703"))))
+        assertEquals("0.1.0.704", offer.version)
+        assertEquals(hash, offer.sha256)
+        assertEquals(offer, UpdateCenter.releaseAsset(offer.tag, 3, hash, true))
+        assertNull(UpdateCenter.releaseAsset(offer.tag, 3, hash))
+        assertNull(UpdateCenter.releaseAsset(tag, 3, hash, true))
+    }
+
     @Test fun backgroundTransferHasOneCancelActionPerAttemptAndRejectsDuplicateStarts() {
         val first = InstallState.Downloading(info)
         assertTrue(UpdateInstaller.canStart(null, info))

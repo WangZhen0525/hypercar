@@ -187,12 +187,13 @@ fun HomeScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    if (io.github.hypercar.session.f52Build) FirstConnectGuideCard(startup, snapshot, pairingGuideExpanded) { pairingGuideExpanded = !pairingGuideExpanded }
                     if (startup.manualReady) Checklist()
                     if (snapshot.link is io.github.hypercar.core.LinkState.Connected) {
                         ConnectionStageCard(snapshot.pipeline.takeIf { it.active }
                             ?: io.github.hypercar.core.PipelineDiagnostics())
                     }
-                    FirstConnectGuideCard(startup, snapshot, pairingGuideExpanded) { pairingGuideExpanded = !pairingGuideExpanded }
+                    if (!io.github.hypercar.session.f52Build) FirstConnectGuideCard(startup, snapshot, pairingGuideExpanded) { pairingGuideExpanded = !pairingGuideExpanded }
                     Spacer(modifier = Modifier.height(LocalFloatingNavBarClearance.current))
                 }
             }
@@ -220,6 +221,7 @@ fun HomeScreen(
                     profileLabel = profileLabel,
                     badgeKey = badgeKey,
                 )
+                if (io.github.hypercar.session.f52Build) FirstConnectGuideCard(startup, snapshot, pairingGuideExpanded) { pairingGuideExpanded = !pairingGuideExpanded }
                 ReceiverPairingRecoveryCard(snapshot, onStop)
                 // 四枚状态芯片改成 2×2：原来单行横滑，Shizuku 在窄屏上被挤出屏幕
                 StatGrid(
@@ -232,7 +234,7 @@ fun HomeScreen(
                     ConnectionStageCard(snapshot.pipeline.takeIf { it.active }
                         ?: io.github.hypercar.core.PipelineDiagnostics())
                 }
-                FirstConnectGuideCard(startup, snapshot, pairingGuideExpanded) { pairingGuideExpanded = !pairingGuideExpanded }
+                if (!io.github.hypercar.session.f52Build) FirstConnectGuideCard(startup, snapshot, pairingGuideExpanded) { pairingGuideExpanded = !pairingGuideExpanded }
 
                 Spacer(modifier = Modifier.height(8.dp + LocalFloatingNavBarClearance.current))
             }
@@ -364,6 +366,88 @@ private fun degradedChipHint(snapshot: SessionSnapshot, startup: StartupReadines
 
 
 @Composable
+private fun F52LiveStatus(startup: StartupReadiness, snapshot: SessionSnapshot, connected: Boolean) {
+    val radios by HyperCarRepo.f52Radios.collectAsState()
+    val rate by HyperCarRepo.f52Frames.collectAsState()
+    val pipe = snapshot.pipeline
+    val live = connected && pipe.active
+    val style = MaterialTheme.typography.bodySmall
+    val wifi = when {
+        !startup.wifiEnabled -> "已关闭"
+        !live -> "已开启 · 等待投屏"
+        radios.wifi == true -> "已连接" + (radios.mhz?.let { "  ·  $it MHz" } ?: "") +
+            (radios.dbm?.let { "  ·  $it dBm" } ?: "")
+        radios.wifi == false -> "当前链路非 Wi-Fi"
+        else -> "投屏网络待确认"
+    }
+    val context = LocalContext.current
+    val target = SettingsStore.targetCarMac ?: SettingsStore.pairedCars.singleOrNull()?.substringBefore('|')
+    val enabled = startup.bluetoothEnabled
+    val phoneSample by produceState<HyperCarRepo.F52Baseline?>(null, target, enabled, live) {
+        value = null
+        if (target == null || !enabled) return@produceState
+        while (true) {
+            val start = android.os.SystemClock.elapsedRealtime()
+            val audio = withContext(Dispatchers.IO) {
+                runCatching { io.github.hypercar.bluetooth.BtProfiles.readAudioProfiles(context.applicationContext, target) }.getOrNull()
+            }
+            val current = HyperCarRepo.F52Baseline(target, start, audio?.first, audio?.second)
+            value = current
+            if (!live) HyperCarRepo.f52IdleSample = current
+            kotlinx.coroutines.delay(if (live) 3000L else 1500L)
+        }
+    }
+    val reading = phoneSample?.takeIf { enabled && it.address == target }
+    fun profileText(state: Boolean?) = when (state) {
+        true -> "已连接"
+        false -> "未连接"
+        null -> "待确认"
+    }
+    val phoneReady = enabled && (if (live) radios.profile == "connected" else reading?.hfp == true)
+    val hfp = when {
+        !startup.bluetoothEnabled -> "蓝牙已关闭"
+        !live -> if (target == null) "请先选定车机" else profileText(reading?.hfp)
+        radios.profile == "connected" -> "已连接"
+        radios.profile == "connecting" -> "连接中"
+        radios.profile == "disconnecting" -> "正在断开"
+        radios.profile == "disconnected" -> "未连接"
+        else -> "待确认"
+    }
+    Text("投屏 Wi-Fi    $wifi", style = style,
+        color = if (live && radios.wifi == true) MintGreen else TextSecondary)
+    Text("蓝牙免提 HFP    $hfp", style = style,
+        color = if (phoneReady) MintGreen else if (enabled) AmberWarning else TextSecondary)
+    if (enabled && target != null) {
+        Text("选定车机媒体 A2DP    ${profileText(reading?.media)}", style = style, color = TextSecondary)
+    }
+    if (!phoneReady) {
+        TextButton(onClick = {
+            runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                .recoverCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        }) { Text("检查蓝牙电话连接") }
+    }
+    if (!live) return
+    val sco = when (radios.sco) { true -> "已接通"; false -> "未接通（空闲时正常）"; null -> "待确认" }
+    Text("通话音频 SCO    $sco", style = style, color = if (radios.sco == true) MintGreen else TextSecondary)
+    Spacer(Modifier.height(8.dp))
+    fun fps(v: Double?) = v?.let { String.format(java.util.Locale.ROOT, "%.1f", it) } ?: "—"
+    val sample = rate.takeIf { pipe.videoChannelReady }
+    Text("H.264   ·   采入 ${fps(sample?.source)}   /   发送 ${fps(sample?.sent)} FPS",
+        style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+    Text("发送近 10 秒 ${fps(sample?.average)}   ·   最佳 10 秒 ${fps(sample?.best)} FPS",
+        style = style, color = TextSecondary)
+    Text("手机端统计，车机实际显示帧率未知", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+    val queue by HyperCarRepo.f52Queue.collectAsState()
+    Text(if (queue.measured) "队列最长等待 ${queue.peakAgeMs} ms  ·  恢复 ${queue.recoveries} 次  ·  丢弃 ${queue.discarded} 帧"
+         else "视频队列采样中", style = style, color = if (queue.recoveries > 0) AmberWarning else TextSecondary)
+    if (queue.mode.isNotEmpty()) Text("本轮导航模式  ·  ${queue.mode}", style = style, color = TextPrimary)
+    TextButton(onClick = {
+        val note = if (HyperCarRepo.markF52ScreenExit()) "已标记，重连前请导出 F52 测试报告" else "请先开启诊断记录并连接车机"
+        android.widget.Toast.makeText(context, note, android.widget.Toast.LENGTH_SHORT).show()
+    }) { Text("标记切屏（停车测试）") }
+}
+
+@Composable
 private fun FirstConnectGuideCard(startup: StartupReadiness, snapshot: SessionSnapshot, expanded: Boolean, onToggleGuide: () -> Unit) {
     val context = LocalContext.current
     val revision = SettingsRevision.value
@@ -380,7 +464,7 @@ private fun FirstConnectGuideCard(startup: StartupReadiness, snapshot: SessionSn
         // 否则用户不知道自己选的对不对（设置里可改）。
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = stringResource(R.string.phone_streaming_assessment_and_connection_guide),
+                text = if (io.github.hypercar.session.f52Build) "投屏与通话状态" else stringResource(R.string.phone_streaming_assessment_and_connection_guide),
                 style = MaterialTheme.typography.titleSmall,
                 color = TextPrimary,
                 modifier = Modifier.weight(1f),
@@ -403,6 +487,10 @@ private fun FirstConnectGuideCard(startup: StartupReadiness, snapshot: SessionSn
             Text(stringResource(R.string.phone_bmw_nbt_profile_hint),
                 style = MaterialTheme.typography.bodySmall, color = AmberWarning)
             Spacer(modifier = Modifier.height(8.dp))
+        }
+        if (io.github.hypercar.session.f52Build) {
+            F52LiveStatus(startup, snapshot, connected)
+            return@GlassPanel
         }
         key(revision) { PhoneVideoPerformance(startup.source, snapshot, headUnit?.protocolProfileId) }
         if (connected) return@GlassPanel

@@ -60,6 +60,8 @@ pub struct AirplayParams {
     pub keep_alive_stats: bool,
     pub request_receiver_stats: bool,
     pub bmw_box_bootstrap: bool,
+    pub f52_native_hfp: bool,
+    pub(crate) f52_route: crate::f52_navigation::RoutePolicy,
     pub skip_bluetooth_handoff: bool,
     pub cadillac_bluetooth_handoff: bool,
     pub m2pro_bluetooth_handoff: bool,
@@ -765,6 +767,7 @@ async fn negotiate_connection(
         crate::modes::Modes::from_info_with_audio_policy(&info, p.enable_audio, false, true)
     } else { crate::modes::Modes::from_info(&info, p.enable_audio, box_bootstrap) };
     initial_modes.set_receiver_profile(&p.head_unit_profile);
+    initial_modes.f52_full_nav = p.f52_route == crate::f52_navigation::RoutePolicy::Full;
     initial_modes.prepare_m2pro_video(m2pro_handoff && p.screen_resource_lifecycle);
     let modes = Arc::new(Mutex::new(initial_modes));
     channel.bind_modes(modes.clone());
@@ -1044,11 +1047,14 @@ async fn negotiate_connection(
     } else { None };
     p.pipeline.lock().control_ready=true;
 
-    let request_handoff = should_request_bluetooth_handoff(box_bootstrap, p.desktop_receiver, p.skip_bluetooth_handoff);
+    // Keep cluster negotiation and Wi-Fi iAP2 intact. Only omit the explicit BT retirement command.
+    let request_handoff = should_request_bluetooth_handoff(box_bootstrap, p.desktop_receiver, p.skip_bluetooth_handoff || p.f52_native_hfp);
     let mgu_handoff = request_handoff && p.bmw_capabilities
         && (receiver_model == "MGU" || receiver_model.starts_with("MGU-"));
     if box_bootstrap && !p.desktop_receiver {
-        if p.skip_bluetooth_handoff && !m2pro_handoff {
+        if p.f52_native_hfp {
+            emit_log("F52-HFP: skip_disable=true");
+        } else if p.skip_bluetooth_handoff && !m2pro_handoff {
             emit_log("HANDOFF: disableBluetooth skipped by profile");
         } else if request_handoff && !mgu_handoff {
             let result=request_bluetooth_handoff(&channel, &p.device_id,
@@ -1231,10 +1237,18 @@ async fn negotiate_connection(
             self_capture: profile == "bmw_id85" && p.carwith_media_rate.is_none(),
             pipeline: p.pipeline.clone(),
         });
-    keepalive.0.push(crate::callback_context::spawn(async move {
-        route_resource.follow_navigation_route(route_shutdown, crate::speech_resource::projected_route_generation,
-            crate::speech_resource::with_projected_route_write, navigation_audio).await;
-    }));
+    // Session-scoped: never manufacture a route ACK or change receiver ownership.
+    // Auxiliary PCM/duck setup above remains live without the projected route worker.
+    if p.head_unit_profile == "bmw_id85" {
+        emit_log(&format!("F52-ROUTE: policy={:?} independent={} mono_ns={}",
+            p.f52_route, independent_output, crate::timing::monotonic_nanos()));
+    }
+    if p.f52_route != crate::f52_navigation::RoutePolicy::AudioOnly {
+        keepalive.0.push(crate::callback_context::spawn(async move {
+            route_resource.follow_navigation_route(route_shutdown, crate::speech_resource::projected_route_generation,
+                crate::speech_resource::with_projected_route_write, navigation_audio).await;
+        }));
+    }
     keepalive.1 = cleanup.wifi_iap2.take();
     Ok(AirplayOutcome {
         audio_resource: crate::audio_resource::AudioResource { receiver_audio_generation, control: channel.clone(), modes, owned: audio_owned, serial:speech_resource.serial() },
@@ -6144,7 +6158,7 @@ fn buffered_profile_params_for_test() -> AirplayParams {
         car_ip:"127.0.0.1".into(), airplay_port:7000, device_id:String::new(), device_name:String::new(),
         wifi_mac_address:None, identity_path:String::new(), receiver_id:None, receiver_model:None, receiver_previously_connected:true,
         enable_audio:true, call_audio_enabled:false, independent_navigation_audio:true, audio_codec:"auto".into(), video_codec:"h264".into(), bmw_capabilities:true,
-        microphone_probe:None, keep_alive_stats:false, request_receiver_stats:false, bmw_box_bootstrap:true, skip_bluetooth_handoff:false, cadillac_bluetooth_handoff:false, m2pro_bluetooth_handoff:false, m2pro_can_learn:false,denso_outback_hint:false, head_unit_profile:"bmw_id9".into(),
+        microphone_probe:None, keep_alive_stats:false, request_receiver_stats:false, bmw_box_bootstrap:true, f52_native_hfp:false,f52_route:Default::default(),skip_bluetooth_handoff:false, cadillac_bluetooth_handoff:false, m2pro_bluetooth_handoff:false, m2pro_can_learn:false,denso_outback_hint:false, head_unit_profile:"bmw_id9".into(),
         mbux_screen_bootstrap:false, id9_screen_bootstrap:true, nbt_audio_first:false, mbux_media_compat:false,
         desktop_receiver:false, width:1920, height:720, touch_display:None, touch_rect:None,
         encoder_size:Arc::new(Mutex::new((1920,720))), touch_size:Arc::new(Mutex::new((1920,720))),

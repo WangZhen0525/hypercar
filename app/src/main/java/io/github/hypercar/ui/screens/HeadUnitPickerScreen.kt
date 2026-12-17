@@ -78,7 +78,13 @@ internal fun HeadUnitPickerScreen(
     val selectedId = SettingsStore.headUnitProfileId
     val target = remember(SettingsRevision.value) { SettingsStore.projectionTarget }
     val current = catalog.select(selectedId)
-    val groups = remember(catalog) { HeadUnitPicker.groups(catalog.profiles) }
+    val visibleProfiles = remember(catalog) {
+        if (io.github.hypercar.session.f52Build) catalog.profiles.filter { it.id in setOf("bmw_id6", "bmw_id85", "bmw_id9") }
+        else catalog.profiles
+    }
+    val groups = remember(catalog) {
+        HeadUnitPicker.groups(visibleProfiles).filter { !io.github.hypercar.session.f52Build || it.profiles.isNotEmpty() }
+    }
     var groupId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var pendingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -91,10 +97,10 @@ internal fun HeadUnitPickerScreen(
     var selectionError by remember(language) { mutableStateOf<String?>(null) }
     val group = groups.firstOrNull { it.id == groupId }
     val searching = query.isNotBlank()
-    val electricVehicles = if (searching) remember(query, searchLanguages) { HeadUnitPicker.electricVehicles(query, searchLanguages) }
+    val electricVehicles = if (io.github.hypercar.session.f52Build) emptyList() else if (searching) remember(query, searchLanguages) { HeadUnitPicker.electricVehicles(query, searchLanguages) }
         else group?.electricVehicles.orEmpty()
     val candidates = when {
-        searching -> remember(catalog, query, searchLanguages) { HeadUnitPicker.search(catalog.profiles, query, searchLanguages) }
+        searching -> remember(catalog, query, searchLanguages) { HeadUnitPicker.search(visibleProfiles, query, searchLanguages) }
         group != null -> group.profiles
         else -> emptyList()
     }

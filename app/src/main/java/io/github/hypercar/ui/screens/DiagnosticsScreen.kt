@@ -1,6 +1,7 @@
 package io.github.hypercar.ui.screens
 
 import androidx.compose.ui.platform.LocalContext
+import io.github.hypercar.session.f52Build
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -98,6 +99,7 @@ fun DiagnosticsScreen(
             onFeedback = { toast = it },
             logs = logs,
         )
+        if (f52Build) F52Panel(recording)
         AnimatedVisibility(
             visible = toast != null,
             enter = fadeIn(),
@@ -117,6 +119,17 @@ fun DiagnosticsScreen(
                 .fillMaxWidth()
                 .weight(1f),
         )
+    }
+}
+
+@Composable
+private fun F52Panel(recording: Boolean) {
+    GlassPanel(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+        Text("F52 · 通话、帧率与导航", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        Text(if (recording) "含最近一次连接的通话、帧率、队列和导航时间线。停车测试时可在首页标记切屏，请在重连前导出。"
+            else "请先开启上方记录开关，再重新连接。", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(6.dp))
+        CapsuleButton("导出 F52 测试报告", onClick = { HyperCarRepo.exportF52Navigation() }, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -236,35 +249,37 @@ private fun Header(
                 borderColor = CoralError.copy(alpha = 0.5f),
                 horizontalPadding = 8.dp,
             )
-            // 一键反馈：预填 GitHub Issue（标题/环境/日志尾部）+ 完整日志进剪贴板。
-            // 不做"静默创建"：GitHub 写 Issue 需要 token，APK 里放 token 等于公开泄露；
-            // 预填 URL + 浏览器打开是零配置方案，用户点一下 Submit 就成。
-            // 注意 URL 预算只有 1.6k（实测 ~7.1k 就 500，见 GitHubFeedback.MAX_URL_CHARS）。
-            val context = LocalContext.current
-            CapsuleButton(
-                text = stringResource(R.string.phone_feedback),
-                onClick = {
-                    // 先把文件也导出一份：Issue 里可以直接拖附件，比纯文本更好读
-                    HyperCarRepo.exportLogs()
-                    val prepared = GitHubFeedback.prepare(context, logs)
-                    clipboard.setText(AnnotatedString(prepared.clipboard))
-                    val opened = GitHubFeedback.open(context, prepared.url)
-                    onFeedback(
-                        if (opened) {
-                            context.getString(R.string.phone_feedback_opened)
-                        } else {
-                            context.getString(R.string.phone_feedback_no_browser, GitHubFeedback.REPO)
-                        },
-                    )
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-                filled = true,
-                containerColor = ElectricCyan,
-                borderColor = ElectricCyan,
-                horizontalPadding = 8.dp,
-            )
+            if (!f52Build) {
+                // 一键反馈：预填 GitHub Issue（标题/环境/日志尾部）+ 完整日志进剪贴板。
+                // 不做"静默创建"：GitHub 写 Issue 需要 token，APK 里放 token 等于公开泄露；
+                // 预填 URL + 浏览器打开是零配置方案，用户点一下 Submit 就成。
+                // 注意 URL 预算只有 1.6k（实测 ~7.1k 就 500，见 GitHubFeedback.MAX_URL_CHARS）。
+                val context = LocalContext.current
+                CapsuleButton(
+                    text = stringResource(R.string.phone_feedback),
+                    onClick = {
+                        // 先把文件也导出一份：Issue 里可以直接拖附件，比纯文本更好读
+                        HyperCarRepo.exportLogs()
+                        val prepared = GitHubFeedback.prepare(context, logs)
+                        clipboard.setText(AnnotatedString(prepared.clipboard))
+                        val opened = GitHubFeedback.open(context, prepared.url)
+                        onFeedback(
+                            if (opened) {
+                                context.getString(R.string.phone_feedback_opened)
+                            } else {
+                                context.getString(R.string.phone_feedback_no_browser, GitHubFeedback.REPO)
+                            },
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    filled = true,
+                    containerColor = ElectricCyan,
+                    borderColor = ElectricCyan,
+                    horizontalPadding = 8.dp,
+                )
+            }
         }
     }
 }

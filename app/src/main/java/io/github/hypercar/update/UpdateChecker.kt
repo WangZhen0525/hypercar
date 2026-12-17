@@ -2,6 +2,8 @@ package io.github.hypercar.update
 
 import android.content.Context
 import io.github.hypercar.BuildConfig
+import io.github.hypercar.session.f52Build
+import org.json.JSONArray
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,7 +16,7 @@ import org.json.JSONObject
 /**
  * 自动更新：读 GitHub Releases API 比较版本。
  *
- * 本地和 CI 均读取 version.properties，Release tag 为 v<versionName>。
+ * 本地和 CI 均读取 version.properties，标准版使用 v<versionName>，F52 使用 f52-v<versionName>。
  * 显示版本和安装编号独立递增；更新比较使用显示版本，不从版本名推算安装编号。
  * 重复开发构建保留当前版本，发布新代码前统一升级版本文件。
  *
@@ -58,6 +60,8 @@ sealed interface UpdateUiState {
 
 object UpdateCenter {
 
+    internal const val F52_REPO = "WangZhen0525/hypercar"
+    private const val F52_API = "https://api.github.com/repos/$F52_REPO/releases?per_page=30"
     private const val API = "https://api.github.com/repos/fw867/hypercar/releases/latest"
     private const val PREFS = "hypercar_update"
     private const val KEY_LAST_CHECK = "last_check_at"
@@ -79,7 +83,7 @@ object UpdateCenter {
 
     val currentBuild: Int get() = BuildConfig.VERSION_CODE
 
-    fun startupEnabled(context: Context) = prefs(context).getBoolean(KEY_STARTUP, true)
+    fun startupEnabled(context: Context) = prefs(context).getBoolean(KEY_STARTUP, !io.github.hypercar.session.f52Build)
 
     fun setStartupEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_STARTUP, enabled).apply()
@@ -135,7 +139,7 @@ object UpdateCenter {
         try {
             val latest = fetchLatest(context)
             when {
-                latest == null -> UpdateUiState.Failed("仓库还没有发布任何 Release")
+                latest == null -> UpdateUiState.Failed(if (f52Build) "未找到带完整校验信息的 F52 测试包" else "仓库还没有发布任何 Release")
                 isNewer(latest.version, currentVersion) -> UpdateUiState.Available(latest)
                 else -> UpdateUiState.UpToDate(latest.version)
             }
@@ -148,7 +152,7 @@ object UpdateCenter {
     private suspend fun fetchLatest(context: Context): ReleaseInfo? = withContext(Dispatchers.IO) {
         // 会话期间进程被绑到车机热点（无外网）——必须挑一条真有外网的网络，
         // 否则「检查更新」100% 失败（2026-10-25 验证）。
-        val conn = io.github.hypercar.net.InternetRoute.open(context, API).apply {
+        val conn = io.github.hypercar.net.InternetRoute.open(context, if (f52Build) F52_API else API).apply {
             requestMethod = "GET"
             setRequestProperty("Accept", "application/vnd.github+json")
             // GitHub 要求带 User-Agent，否则 403
@@ -163,26 +167,48 @@ object UpdateCenter {
             }
             if (code !in 200..299) throw IllegalStateException("GitHub 返回 HTTP $code")
 
-            parseRelease(JSONObject(conn.inputStream.bufferedReader().use { it.readText() }))
+            val payload = conn.inputStream.bufferedReader().use { it.readText() }
+            if (f52Build) f52Release(JSONArray(payload)) else parseRelease(JSONObject(payload))
         } finally {
             conn.disconnect()
         }
     }
 
-    internal fun parseRelease(json: JSONObject): ReleaseInfo? {
+    // GitHub's /latest omits prereleases. Only accept complete F52 assets from this fork.
+    internal fun f52Release(list: JSONArray): ReleaseInfo? {
+        var best: ReleaseInfo? = null
+        for (index in 0 until list.length()) {
+            val json = list.optJSONObject(index) ?: continue
+            if (json.optBoolean("draft")) continue
+            val item = parseRelease(json, f52 = true) ?: continue
+            if (best == null || isNewer(item.version, best.version)) best = item
+        }
+        return best
+    }
+
+    internal fun parseRelease(json: JSONObject, f52: Boolean = false): ReleaseInfo? {
         val tag = json.optString("tag_name")
-        val expected = releaseAsset(tag, 0, null) ?: return null
+        val expected = releaseAsset(tag, 0, null, f52) ?: return null
         val apk = json.optJSONArray("assets")?.let { assets ->
             (0 until assets.length()).asSequence().mapNotNull(assets::optJSONObject)
                 .firstOrNull { it.optString("name") == expected.apkUrl?.substringAfterLast('/') &&
                     it.optString("browser_download_url") == expected.apkUrl }
         }
+        if (f52 && (apk == null || apk.optLong("size") <= 0L ||
+                !apk.optString("digest").matches(Regex("sha256:[0-9a-f]{64}")))) return null
         return expected.copy(notes = json.optString("body").trim(), publishedAt = json.optString("published_at"),
             apkUrl = apk?.let { expected.apkUrl }, apkSize = apk?.optLong("size") ?: 0L,
             sha256 = apk?.optString("digest")?.takeIf { it.isNotBlank() && it != "null" }?.removePrefix("sha256:"))
     }
 
-    internal fun releaseAsset(tag: String, size: Long, hash: String?): ReleaseInfo? {
+    internal fun releaseAsset(tag: String, size: Long, hash: String?, f52: Boolean = false): ReleaseInfo? {
+        if (f52) {
+            if (!tag.matches(Regex("""f52-v[0-9]{1,9}([.][0-9]{1,9}){3}"""))) return null
+            val version = tag.removePrefix("f52-v")
+            val base = "https://github.com/$F52_REPO/releases"
+            val url = "$base/download/$tag/HyperCar-F52-$version.apk"
+            return ReleaseInfo(tag, version, "", "$base/tag/$tag", url, size, "", hash)
+        }
         if (!tag.matches(Regex("""[vV]?\d+(\.\d+){1,4}"""))) return null
         val version = tag.trimStart('v', 'V')
         val base = "https://github.com/fw867/hypercar/releases"

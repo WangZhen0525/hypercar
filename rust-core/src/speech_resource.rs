@@ -353,9 +353,13 @@ impl SpeechResource {
                     }
                 }
             };
+            let full = proposal.full_navigation_declaration();
             let result = self.control.command_while(&proposal.navigation_declaration(), Duration::from_secs(3), &check, cancel).await;
             if shutdown.requested() || !self.control.session_is_live() { return; }
             let accepted = result.as_ref().is_ok_and(|reply| response_accepted(reply.status(), &reply.body));
+            let written = previous_wire_state.lock().is_some();
+            let status = result.as_ref().map(|r| r.status()).unwrap_or_default();
+            crate::emit_log(&format!("F52-DECL: active={active} full={full} written={written} rtsp_status={status} accepted={accepted}"));
             if accepted && self.modes.lock().commit_aux(&proposal) {
                 // A written claim can have taken effect even when its reply crossed a source
                 // change. Retain that lease for release, but require fresh proof for replay.

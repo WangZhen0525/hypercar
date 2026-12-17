@@ -35,6 +35,7 @@ android {
         targetSdk = 34
         versionCode = appVersionCode
         versionName = appVersionName
+        manifestPlaceholders["appLabel"] = "@string/app_name"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -89,7 +90,21 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        if (providers.gradleProperty("f52").orNull == "true") {
+            create("f52Compact") {
+                initWith(getByName("release"))
+                applicationIdSuffix = ".f52"
+                manifestPlaceholders["appLabel"] = "HyperCar F52"
+                signingConfig = signingConfigs.getByName("debug")
+                matchingFallbacks += listOf("release")
+                isDebuggable = false
+            }
+        }
         debug {
+            if (providers.gradleProperty("f52").orNull == "true") {
+                applicationIdSuffix = ".f52"
+                manifestPlaceholders["appLabel"] = "HyperCar F52"
+            }
             isMinifyEnabled = false
         }
     }

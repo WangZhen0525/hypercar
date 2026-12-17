@@ -167,6 +167,7 @@ pub struct Input {
     navigation_gain_epoch: watch::Sender<u64>,
     navigation_playback: watch::Sender<NavigationPlayback>,
     navigation_gain_scope: watch::Sender<Option<NavigationGainScope>>,
+    pub(crate) f52_receiver_duck: bool,
     retain_navigation: bool,
     reuse_carwith_navigation: bool,
     pub(crate) box_navigation: bool,
@@ -1170,7 +1171,7 @@ fn needs_receiver_duck(modes: &crate::modes::Modes) -> bool {
 impl NavigationGain {
     fn follow_prompts(session: Arc<Session>, grant: NavigationAudioGrant,
         playback: watch::Sender<NavigationPlayback>, initial_duck: Option<Arc<AtomicBool>>,
-        gain_scope: watch::Sender<Option<NavigationGainScope>>, stream_id: i64, receiver_ducked: bool) -> Self {
+        gain_scope: watch::Sender<Option<NavigationGainScope>>, stream_id: i64, receiver_ducked: bool, f52_receiver_duck: bool) -> Self {
         let (mut alive, lifetime) = oneshot::channel();
         let pcm_ready = Arc::new(AtomicBool::new(false));
         let can_send_pcm = pcm_ready.clone();
@@ -1192,7 +1193,7 @@ impl NavigationGain {
                 let call_idle = phone_idle && grant.stop.with_call_idle(|| Some(())).is_some();
                 let deadline = phase.release_at.filter(|_| phase.drained);
                 let prompt_active = deadline.is_none_or(|at| tokio::time::Instant::now() < at);
-                let local_duck = prompt_active && phone_owned && call_idle && !phase.gain_failed;
+                let local_duck = prompt_active && phone_owned && !f52_receiver_duck && call_idle && !phase.gain_failed;
                 let scope = (prompt_active && call_idle && !phase.gain_failed).then_some(NavigationGainScope {
                     rtsp: session.control.trace_id(), stream: stream_id, epoch: phase.epoch,
                     prompt: phase.revision, phone_owned, local_duck,
@@ -1202,7 +1203,7 @@ impl NavigationGain {
                     *current = scope;
                     true
                 });
-                let duck = prompt_active && !phone_owned;
+                let duck = prompt_active && crate::f52_navigation::receiver_duck(f52_receiver_duck, phone_owned, phone_idle);
                 // After unduck, an idle retained stream must wait for the next
                 // gain decision before draining the first packet of a new phrase.
                 can_send_pcm.store(prompt_active && call_idle && !phase.gain_failed && (!duck || ducked), Ordering::Release);
@@ -2282,14 +2283,17 @@ async fn start(kind:Kind,session:&Arc<Session>,input:&Input,epoch:u64,stop:&Arc<
     let box_navigation = navigation.is_some() && session.box_navigation;
     let retained_navigation = navigation.is_some() && input.retain_navigation;
     cleanup.retained_navigation = retained_navigation;
+    let experiment = retained_navigation && input.f52_receiver_duck;
+    let receiver_gain = |modes: &crate::modes::Modes| crate::f52_navigation::receiver_duck(
+        experiment, modes.audio_owned(), modes.phone_entity() == 0);
     let receiver_duck = (navigation.is_some() && (retained_navigation ||
         session.params.head_unit_profile == "bmw_id85" && !box_navigation))
-        .then(|| needs_receiver_duck(&session.resource.modes.lock()));
+        .then(|| receiver_gain(&session.resource.modes.lock()));
     cleanup.phone_handles_gain = receiver_duck == Some(false);
     let check = |write: &mut dyn FnMut() -> std::io::Result<usize>, owns_gain: bool| navigation.and_then(|grant| {
         let mut write_prompt = || grant.while_valid_if(
             |modes| (!retained_navigation || modes.phone_entity() == 0)
-                && receiver_duck.is_none_or(|duck| duck == needs_receiver_duck(modes)),
+                && receiver_duck.is_none_or(|duck| duck == receiver_gain(modes)),
             || grant.while_current_prompt(|| {
                 let result = write();
                 if owns_gain && matches!(result, Ok(bytes) if bytes > 0) {
@@ -2356,7 +2360,7 @@ async fn start(kind:Kind,session:&Arc<Session>,input:&Input,epoch:u64,stop:&Arc<
                 NavigationGain::track(session.clone(), grant.clone(), ducked, initial_duck.clone()));
             let retained_gain = navigation.filter(|_| retained_navigation)
                 .map(|grant| NavigationGain::follow_prompts(session.clone(), grant.clone(), input.navigation_playback.clone(),
-                    initial_duck, input.navigation_gain_scope.clone(), stream_id, !cleanup.phone_handles_gain));
+                    initial_duck, input.navigation_gain_scope.clone(), stream_id, !cleanup.phone_handles_gain, experiment));
             Ok(Active { output, lease, restore_media, stream_id, navigation_gain, retained_gain, pending_duck })
         }
         Err(error)=>{
@@ -2423,6 +2427,7 @@ async fn run_lane(kind:Kind,session:Arc<Session>,input:Arc<Input>,commands:mpsc:
     let mut sync=tokio::time::interval(Duration::from_secs(1));sync.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_data=tokio::time::Instant::now();let mut last_log=last_data;
     let mut packets=0u64;let mut skipped=0u64;
+    let mut logged_prompt = None;
     let awaiting_native_take = || kind == Kind::Navigation && session.control.without_pending_native_navigation_take(|| ()).is_none();
     let call_idle = || stop.with_call_idle(|| (session.resource.modes.lock().phone_entity() == 0).then_some(())).is_some();
     loop {
@@ -2644,6 +2649,13 @@ async fn run_lane(kind:Kind,session:Arc<Session>,input:Arc<Input>,commands:mpsc:
                 let before_write = a.output.packets_sent();
                 let signal = recovery_diagnostics.as_ref().is_some_and(|probe|
                     probe.wants_signal() && frame.iter().any(|sample| *sample != 0));
+                // First nonzero input frame with a successful local write per prompt.
+                // Never report PCM contents, or claim receiver playback.
+                let first_signal = if retain_navigation && input.box_navigation {
+                    let phase = *input.navigation_playback.borrow();
+                    let key = (a.stream_id, phase.epoch, phase.revision);
+                    (logged_prompt != Some(key) && frame.iter().any(|s| *s != 0)).then_some(key)
+                } else { None };
                 if let Err(error)=a.output.send_aux_pcm(&mut frame).await {
                     crate::emit_log(&format!("AUX-AUDIO: {:?} send failed: {error}",kind));
                     if let (Some(_), Lease::Navigation(grant)) = (&a.output.navigation_eld, &a.lease) {
@@ -2659,6 +2671,11 @@ async fn run_lane(kind:Kind,session:Arc<Session>,input:Arc<Input>,commands:mpsc:
                 }
                 packets=a.output.packets_sent();
                 if packets > before_write {
+                    if let Some((stream, epoch, prompt)) = first_signal {
+                        logged_prompt = first_signal;
+                        crate::emit_log(&format!("F52-NAV: navStream={stream} navEpoch={epoch} prompt={prompt} nonzeroInput=true localPackets={packets} receiverDuck={} monoNs={} receiver_audio=unknown",
+                            input.f52_receiver_duck, crate::timing::monotonic_nanos()));
+                    }
                     if let Some(probe) = &mut recovery_diagnostics {
                         let packet = crate::nav_recovery_diagnostics::Packet { stream: a.stream_id, rtp,
                             rate: a.output.sample_rate(), ns: crate::timing::monotonic_nanos() };

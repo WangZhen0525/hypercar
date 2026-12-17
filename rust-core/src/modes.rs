@@ -195,6 +195,7 @@ pub struct Modes {
     screen_permanent_generation: u64,
     m2pro_video: M2ProVideo,
     pub(crate) lincoln: bool,
+    pub(crate) f52_full_nav: bool,
     // The temporary transport is only valid until the authenticated handoff is committed.
     m2pro_retained_transport: Option<u64>,
     pub(crate) m2pro_return: Option<crate::screen::keyframe::ReturnWindow>,
@@ -231,8 +232,10 @@ pub(crate) struct AuxTransition { base:(u64,u64,u64), next:Modes, speech:bool }
 impl AuxTransition {
     pub fn declaration(&self)->Vec<u8> { self.next.declaration() }
 
+    pub(crate) fn full_navigation_declaration(&self) -> bool { self.next.lincoln || self.next.f52_full_nav }
+
     pub(crate) fn navigation_declaration(&self) -> Vec<u8> {
-        if self.next.lincoln { return self.declaration(); }
+        if self.full_navigation_declaration() { return self.declaration(); }
         let app = Value::dict(vec![("appStateID", Value::int(3)), ("entity", Value::int(self.next.apps[2]))]);
         bplist::encode(&Value::dict(vec![("type", Value::str("modesChanged")),
             ("params", Value::dict(vec![("appStates", Value::array(vec![app]))]))]))
@@ -402,7 +405,7 @@ impl Modes {
         // A full declaration queued behind another command must not undo its changes.
         // After the write, the ACK still commits only appStateID 3.
         let next = &proposal.next;
-        self.aux_transition_current(proposal) && (!self.lincoln ||
+        self.aux_transition_current(proposal) && (!(self.lincoln || self.f52_full_nav) ||
             (self.resources == next.resources && self.apps[..2] == next.apps[..2] && self.speech == next.speech))
     }
     pub(crate) fn aux_transition_current(&self, proposal: &AuxTransition) -> bool {

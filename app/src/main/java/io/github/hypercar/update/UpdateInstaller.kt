@@ -88,7 +88,7 @@ internal object UpdateInstaller {
         if (status.value != null) return
         val prefs = saved(context)
         val tag = prefs.getString("tag", null) ?: return
-        val info = UpdateCenter.releaseAsset(tag, prefs.getLong("size", 0), prefs.getString("sha", null))
+        val info = UpdateCenter.releaseAsset(tag, prefs.getLong("size", 0), prefs.getString("sha", null), io.github.hypercar.session.f52Build)
         if (info == null || !UpdateCenter.isNewer(info.version, UpdateCenter.currentVersion)) {
             close(context)
             return

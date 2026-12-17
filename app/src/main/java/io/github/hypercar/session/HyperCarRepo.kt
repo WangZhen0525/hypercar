@@ -150,6 +150,23 @@ object HyperCarRepo {
     }
     private val hfpLog = MediaDiagnosticLog(overflowLabel = "HFP-TIMELINE coverage=unknown", write = ::writeLog)
     private val authenticationLog = MediaDiagnosticLog(overflowLabel = "AUTH-LOG", eventClock = System::currentTimeMillis, write = ::writeLog)
+    internal data class F52Radios(val wifi: Boolean? = null, val dbm: Int? = null, val mhz: Int? = null,
+                                 val profile: String = "unknown", val sco: Boolean? = null)
+    internal data class F52Baseline(val address: String, val time: Long, val hfp: Boolean?, val media: Boolean?)
+    @Volatile internal var f52IdleSample: F52Baseline? = null
+    @Volatile private var f52Baseline: F52Baseline? = null
+    private val radioState = MutableStateFlow(F52Radios())
+    internal val f52Radios = radioState.asStateFlow()
+    private val frameState = MutableStateFlow<F52FrameMeter.Rate?>(null)
+    internal val f52Frames = frameState.asStateFlow()
+    private val f52QueueState = MutableStateFlow(F52QueueStats())
+    internal val f52Queue = f52QueueState.asStateFlow()
+
+    internal fun markF52ScreenExit(): Boolean {
+        if (!f52Build || !logRecording || !sessionLive.get()) return false
+        log("F52-MARK: screen_exit=true mono_ns=${System.nanoTime()}")
+        return true
+    }
     private val hfpTimeline = io.github.hypercar.bluetooth.CarHfpTimeline(scope, hfpLog::offer, mediaLog::tryOffer)
     internal fun noteHfpIap2CallState(id: Long, state: String) = hfpTimeline.iap2CallState(id, state)
     @Volatile private var projectionAudioDiagnosticScope: io.github.hypercar.carui.CapturePcmDiagnosticWindow.Scope? = null
@@ -313,6 +330,37 @@ object HyperCarRepo {
                         hfpTimeline.start(context, attempt, callbackOwner,
                             if (bmwId85) receiver else bluetoothProfileReceiver, sessionCallAudioEnabled, bluetoothReceiverCurrent)
                     }
+                if (f52Build) {
+                    frameState.value = null
+                    val baseline = f52Baseline?.takeIf { it.address.equals(bluetoothProfileReceiver, true) }
+                    mediaLog.offer("F52-BEFORE: hfp=${baseline?.hfp ?: "unknown"} a2dp=${baseline?.media ?: "unknown"} mono_ms=${baseline?.time ?: "unknown"}")
+                    radioState.value = F52Radios()
+                    f52QueueState.value = F52QueueStats()
+                    scope.launch {
+                        var count = 0
+                        var previous: F52Radios? = null
+                        while (bluetoothReceiverCurrent()) {
+                            hfpTrace?.f52Sample()
+                            val caps = runCatching {
+                                appContext()?.getSystemService(ConnectivityManager::class.java)
+                                    ?.getNetworkCapabilities(sockets.network)
+                            }.getOrNull()
+                            val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            val info = (caps?.transportInfo as? android.net.wifi.WifiInfo)?.takeIf { wifi == true }
+                            val hfp = hfpTrace?.f52Reading
+                            val reading = F52Radios(wifi, info?.rssi?.takeIf { it in -126..-1 },
+                                info?.frequency?.takeIf { it > 0 }, hfp?.first ?: "unknown", hfp?.second)
+                            if (!bluetoothReceiverCurrent()) break
+                            radioState.value = reading
+                            if (count++ % 5 == 0 || previous?.wifi != wifi || previous?.profile != reading.profile ||
+                                previous?.sco != reading.sco) {
+                                mediaLog.offer("F52-LINK: wifi=${wifi ?: "unknown"} dbm=${reading.dbm ?: "unknown"} mhz=${reading.mhz ?: "unknown"} profile_reported=${reading.profile} sco=${reading.sco ?: "unknown"}")
+                            }
+                            previous = reading
+                            delay(1000)
+                        }
+                    }
+                }
                 val displayPeer = receiver?.takeIf { !sessionSystemCarLife || it.equals(iap2?.activePeerAddress, true) }
                 val displayKey = PairingEvidence.canvasKey(headUnitProfile.protocolProfileId, displayPeer)
                  val diagnosticNetwork = sockets.network.takeIf { iap2Profile?.id == HeadUnitProfiles.BMW_ID85.id }
@@ -417,6 +465,10 @@ object HyperCarRepo {
                     }
 
                     override fun onLog(line: String) {
+                        if (f52Build && (line.startsWith("VIDEO-QUEUE: ") || line.startsWith("F52-ROUTE: ")) &&
+                            sessionSockets === sockets && engineCallbacks.isCurrent(callbackOwner)) {
+                            f52QueueState.update { it.observe(line) }
+                        }
                         if (line.startsWith("CARWITH-CADENCE: ")) {
                             // Keep system service queries off the native video and health tasks.
                             scope.launch {
@@ -1564,8 +1616,13 @@ object HyperCarRepo {
         val carWithProvider = if (sessionCarSource == "carwith") StartupRequirements.carWithSourceProvider(context) else null
         clearVideoAssessment()
         sessionSelfCallAudio = CarLifeSourcePolicy.allowsSelfCallAudio(sessionCarSource, SettingsStore.selfCallAudio, ShizukuTools.isReady)
-        sessionCallAudioEnabled = sessionSelfCallAudio ||
-            CarLifeSourcePolicy.allowsCallAudio(sessionCarSource, SettingsStore.systemCarLifeCallAudio, ShizukuTools.isReady)
+        f52Baseline = if (f52Build) f52IdleSample?.takeIf {
+            SystemClock.elapsedRealtime() - it.time in 0L..5000L
+        } else null
+        val nativeCallsOnly = f52Build && sessionCarSource == "carwith" &&
+            SettingsStore.headUnitProfileId == "bmw_id85" && SettingsStore.f52NativeHfp
+        sessionCallAudioEnabled = !nativeCallsOnly && (sessionSelfCallAudio ||
+            CarLifeSourcePolicy.allowsCallAudio(sessionCarSource, SettingsStore.systemCarLifeCallAudio, ShizukuTools.isReady))
         hudSessionEnabled = true
         io.github.hypercar.navigation.NavigationSources.clear()
         sessionIdentity = null
@@ -7211,6 +7268,7 @@ object HyperCarRepo {
         private var activationGeneration = 0L
         private var activationKey = ""
         private var activationReports = 0
+        private val f52Meter = F52FrameMeter()
         @Synchronized override fun onPipeline(json: String) {
             val next = io.github.hypercar.core.PipelineDiagnostics.parse(json) ?: return
             if (!sessionLive.get() || proactiveActivation.get()?.rejected == true) return
@@ -7231,6 +7289,18 @@ object HyperCarRepo {
                 else s.copy(pipeline = next)
             }
             if (_snapshots.value.pipeline == next) {
+                if (f52Build) {
+                    if (!next.videoChannelReady || next.writtenFrames == 0L) {
+                        frameState.value = null
+                        f52Meter.clear()
+                    } else {
+                        f52Meter.add(F52FrameMeter.Point(next.generation, next.rebuilds, SystemClock.elapsedRealtime(),
+                            next.sourceUnits, next.writtenFrames))?.let { rate ->
+                            frameState.value = rate
+                            mediaLog.offer(rate.logLine())
+                        }
+                    }
+                }
                 next.videoTcpEvidence?.let { connectionDiagnostics.videoSample(connectionAttemptId, engineCallbacks.current(), it) }
                 // Bounded observation only: no retry, ownership claim or success inference.
                 val key = "${next.activationLabel}/${next.wifiIap2}/${next.audioReady}"
@@ -8956,7 +9026,11 @@ object HyperCarRepo {
      */
     fun exportLogs() = exportLogs(emptyList())
 
-    internal fun exportLogs(certificates: List<MfiCertificateExports.Sample>) {
+    internal fun exportLogs(certificates: List<MfiCertificateExports.Sample>) = exportLogsInternal(certificates, false)
+
+    internal fun exportF52Navigation() = exportLogsInternal(emptyList(), true)
+
+    private fun exportLogsInternal(certificates: List<MfiCertificateExports.Sample>, navigationOnly: Boolean) {
         scope.launch {
             io.github.hypercar.spike.SpikeShell.flushCallAudioDiagnosticsForExport(::log)
             RustCoreBridge.nativeFlushMediaDiagnosticsForExport()
@@ -8978,6 +9052,17 @@ object HyperCarRepo {
                     }
                     history.ifEmpty { _snapshots.value.recentLogs }
                 }
+            }
+            if (navigationOnly) {
+                val nav = F52NavigationReport.select(logs)
+                if (nav.isEmpty()) {
+                    _snapshots.update { it.copy(lastExportPath = "未找到本次测试数据，请开启记录后重连") }
+                    return@launch
+                }
+                writeDownloadsFile(nav, emptyList(), emptyList(), emptyList(), f52 = true)
+                    .onSuccess { path -> _snapshots.update { it.copy(lastExportPath = path) } }
+                    .onFailure { _snapshots.update { it.copy(lastExportPath = "F52 报告导出失败，请重试") } }
+                return@launch
             }
             val (report, liveMedia) = connectionDiagnostics.exportSnapshot()
             val previousMedia = withContext(Dispatchers.IO) {
@@ -9003,12 +9088,17 @@ object HyperCarRepo {
 
     /** 写 `Download/HyperCar/hypercar-log-<时间戳>.txt`；Android 10+ 走 MediaStore 免权限。 */
     private fun writeDownloadsFile(logs: List<String>, report: List<String>, previousMedia: List<String>,
-                                   certificates: List<MfiCertificateExports.Sample>): Result<String> = runCatching {
+                                   certificates: List<MfiCertificateExports.Sample>, f52: Boolean = false): Result<String> = runCatching {
         val ctx = requireNotNull(appCtx) { "Repo 未初始化" }
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
             .format(java.util.Date())
-        val name = "hypercar-log-$stamp.txt"
+        val name = if (f52) "F52-TEST-$stamp.txt" else "hypercar-log-$stamp.txt"
         val text = buildString {
+            if (f52) {
+                appendLine("# HyperCar F52 " + io.github.hypercar.BuildConfig.VERSION_NAME)
+                logs.forEach { appendLine(it) }
+                return@buildString
+            }
             appendLine("# HyperCar 调试日志  导出于 $stamp")
             appendLine("# 应用 ${DeviceInfo.appVersion(ctx)}")
             appendLine("# 设备 ${DeviceInfo.systemSummary()}")

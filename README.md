@@ -1,3 +1,28 @@
+# HyperCar F52 测试分支
+
+[下载 F52 测试版](https://github.com/WangZhen0525/hypercar/releases) · [上游项目](https://github.com/fw867/hypercar)
+
+本分支针对 BMW F52、bmw_id85、CarWith 和 arm64 手机。703 基于上游 v0.1.0.701。原作者的通用版说明保留在下方。F52 使用独立包名 io.github.hypercar.f52，固定 H.264。原生免提模式保留系统蓝牙电话通道，不强制车机建立 HFP。免提共存、导航焦点与实际车机帧率仍需实车验证。停车后操作，请勿公开个人诊断日志。
+
+从 702 升级时需要手动覆盖安装一次。自 703 起，在「关于」手动检查更新，可安装本仓库发布的更新版本。测试标签使用 f52-v 加上 version.properties 中的四段版本号，附件名为 HyperCar-F52-版本号.apk。更新需要匹配安装签名、包名、版本、长度和 SHA-256。请保留原有签名文件，不要把签名材料上传到仓库。
+
+## 构建测试包
+
+按 [构建文档](docs/BUILD.md) 准备 JDK、Android SDK / NDK、cargo-ndk 和 Gradle 8.10.2。在项目根目录执行以下 PowerShell 命令。
+
+~~~powershell
+$env:RUSTFLAGS="--remap-path-prefix=$env:USERPROFILE=/user"
+$env:CFLAGS_aarch64_linux_android="-ffile-prefix-map=$($env:USERPROFILE.Replace('\','/'))=/user -ffile-prefix-map=$env:USERPROFILE=/user"
+Push-Location rust-core
+cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release --locked
+Pop-Location
+gradle.bat -Pf52=true :app:assembleF52Compact :app:testDebugUnitTest
+~~~
+
+f52Compact 使用 R8 和本机 Android 调试签名，关闭 debuggable。其他电脑生成的签名通常不同，无法直接覆盖已安装的测试版。修改按上游 GPLv3 许可证提供。
+
+---
+
 # HyperCar
 
 **简体中文** · [English](README.en.md)

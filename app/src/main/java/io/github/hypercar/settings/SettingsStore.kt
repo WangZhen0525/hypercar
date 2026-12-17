@@ -44,6 +44,10 @@ object SettingsStore {
             synchronized(this) {
                 if (prefs == null) {
                     prefs = context.applicationContext.getSharedPreferences("hypercar_settings", Context.MODE_PRIVATE).also {
+                        if (io.github.hypercar.session.f52Build && !it.contains("car_source")) {
+                            it.edit().putString("car_source", "carwith").putString("video_codec", "h264")
+                                .putString("audio_codec", "pcm").apply()
+                        }
                         // Retired Wi-Fi experiments must not survive an upgrade as saved opt-ins.
                         if (it.contains("proactive_wifi_reconnect") || it.contains("proactive_wifi_session")) {
                             it.edit().remove("proactive_wifi_reconnect").remove("proactive_wifi_session").apply()
@@ -379,8 +383,21 @@ object SettingsStore {
         get() = p().getInt(KEY_HEIGHT, DEFAULT_VIDEO_HEIGHT)
         set(v) = p().edit().putInt(KEY_HEIGHT, v.coerceAtLeast(2)).apply()
 
+    var f52NativeHfp: Boolean
+        get() = p().getBoolean("f52_native_hfp", true)
+        set(v) = p().edit().putBoolean("f52_native_hfp", v).apply()
+
+    var f52RoutePolicy: String
+        get() = when (p().getString("f52_route_policy", null)) {
+            "audio" -> "audio"
+            "full" -> "full"
+            null -> if (p().getBoolean("f52_full_nav", false)) "full" else "standard"
+            else -> "standard"
+        }
+        set(v) = p().edit().putString("f52_route_policy", v).apply()
+
     var videoCodec: String
-        get() = VideoCodecPolicy.storedPreference(p().getString("video_codec", null))
+        get() = if (io.github.hypercar.session.f52Build) "h264" else VideoCodecPolicy.storedPreference(p().getString("video_codec", null))
         set(v) = p().edit().putString("video_codec", if (v == "hevc") "hevc" else "h264").apply()
 
     val videoCapabilities = VideoSessionCapabilities()
@@ -436,7 +453,7 @@ object SettingsStore {
         }
 
     var videoFps: Int
-        get() = p().getInt(KEY_FPS, VideoEncodingPlan.DEFAULT_FPS)
+        get() = p().getInt(KEY_FPS, if (io.github.hypercar.session.f52Build) 60 else VideoEncodingPlan.DEFAULT_FPS)
         set(v) = p().edit().putInt(KEY_FPS, v.coerceIn(20, 60)).apply()
 
     internal var projectionTarget: ProjectionTarget
@@ -486,6 +503,17 @@ object SettingsStore {
     var audioCodec: String
         get() = p().getString("audio_codec", "auto")?.takeIf { it in setOf("auto", "pcm", "aac") } ?: "auto"
         set(v) { p().edit().putString("audio_codec", v.takeIf { it in setOf("auto", "pcm", "aac") } ?: "auto").apply() }
+
+    var f52NavigationMode: String
+        get() = when {
+            !independentNavigationAudio -> "mix"
+            p().getBoolean("f52_receiver_duck", false) -> "bmw"
+            else -> "independent"
+        }
+        set(value) {
+            p().edit().putBoolean("independent_navigation_audio", value != "mix")
+                .putBoolean("f52_receiver_duck", value == "bmw").apply()
+        }
 
     var independentNavigationAudio: Boolean
         get() = p().getBoolean("independent_navigation_audio", false)
@@ -668,6 +696,15 @@ object SettingsStore {
             append("\"bmw_capabilities\":").append(profile.protocolProfileId.startsWith("bmw_")).append(",")
             append("\"audio_codec\":\"").append(audioCodec).append("\",")
             append("\"independent_navigation_audio\":").append(independentNavigationAudio).append(",")
+            if (io.github.hypercar.session.f52Build) {
+                if (selectedProfileId == "bmw_id85" && carWithSource && !systemCarLifeSource) {
+                    append("\"f52_native_hfp\":").append(f52NativeHfp).append(",")
+                    val routePolicy = f52RoutePolicy
+                    append("\"f52_full_nav\":").append(routePolicy == "full").append(",")
+                    append("\"f52_audio_only\":").append(routePolicy == "audio").append(",")
+                }
+                append("\"f52_receiver_duck\":").append(f52NavigationMode == "bmw").append(",")
+            }
             append("\"self_microphone_asr\":").append(profile.airplayAudioEnabled && carVoiceRecognition && !carWithSource).append(",")
             append("\"keep_alive_stats\":").append(keepAliveStats).append(",")
             append("\"request_receiver_stats\":").append(debugLogEnabled).append(",")

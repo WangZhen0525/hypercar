@@ -54,6 +54,9 @@ internal class CarHfpTimeline(private val scope: CoroutineScope, private val log
         private val context: Context, private val attempt: Long, val engine: Long, private val receiver: String?,
         private val receiverCurrent: () -> Boolean,
     ) : BluetoothProfile.ServiceListener {
+        @Volatile var f52Reading: Pair<String, Boolean?> = "unknown" to null
+            private set
+        fun f52Sample() = checkpoint("dashboard", now())
         private val checkpoints = Channel<Checkpoint>(12)
         private val lock = Any()
         @Volatile private var adapter: BluetoothAdapter? = null
@@ -213,6 +216,7 @@ internal class CarHfpTimeline(private val scope: CoroutineScope, private val log
                 ?: return
             if (receiver == null || !receiver.equals(runCatching { device.address }.getOrNull(), ignoreCase = true)) return
             routeRevision.incrementAndGet()
+            if (io.github.hypercar.session.f52Build) checkpoint("bt_change", at)
             val current = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
             val previous = intent.getIntExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, -1)
             when (intent.action) {
@@ -296,6 +300,10 @@ internal class CarHfpTimeline(private val scope: CoroutineScope, private val log
                 (if (reading != null && dropped == 0) reading else "profile_reported=unknown sco=unknown") +
                 " dropped_samples=$dropped"
             if (!isCurrent()) return
+            val lastReading = f52Reading
+            f52Reading = if (reading == null || dropped != 0) "unknown" to null else
+                reading.substringAfter("profile_reported=").substringBefore(" ") to reading.endsWith("sco=connected")
+            if (request.reason == "dashboard" && lastReading == f52Reading && dropped == 0) return
             if (reading == null || dropped != 0) emit("profile_snapshot", at, detail)
             else if (!logSample(line("profile_snapshot", at, detail))) {
                 emit("profile_snapshot", at, "reason=${request.reason} profile_reported=unknown sco=unknown dropped_sample=true")

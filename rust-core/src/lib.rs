@@ -45,6 +45,7 @@ mod carwith_source;
 mod yadea_source;
 mod yadea_yuv;
 mod engine;
+mod f52_navigation;
 mod modes;
 mod pairing;
 mod rtsp;

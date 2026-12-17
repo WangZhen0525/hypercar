@@ -78,6 +78,12 @@ object BtProfiles {
 
     /** Call off the main thread. Missing permission, proxy or transition state is unknown. */
     internal fun classicAudioState(context: Context, address: String): Pair<Boolean, Boolean>? {
+        val (hfp, media) = readAudioProfiles(context, address) ?: return null
+        return (hfp ?: return null) to (media ?: return null)
+    }
+
+    // Independent reads preserve HFP when only A2DP is unavailable.
+    internal fun readAudioProfiles(context: Context, address: String): Pair<Boolean?, Boolean?>? {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
             PackageManager.PERMISSION_GRANTED) return null
         val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter ?: return null
@@ -92,9 +98,7 @@ object BtProfiles {
                 else -> null
             }
         }
-        val hfp = connected(BluetoothProfile.HEADSET) ?: return null
-        val a2dp = connected(BluetoothProfile.A2DP) ?: return null
-        return hfp to a2dp
+        return connected(BluetoothProfile.HEADSET) to connected(BluetoothProfile.A2DP)
     }
 
     /** 该地址当前在线（已连接）的配置文件名称。 */
