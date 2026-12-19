@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import io.github.hypercar.R
+import io.github.hypercar.session.f52Build
 import io.github.hypercar.ui.theme.ElectricCyan
 import io.github.hypercar.ui.theme.SurfaceInset
 import io.github.hypercar.ui.theme.TextPrimary
@@ -93,15 +94,15 @@ internal fun UpdateDialogs() {
             TextButton(onClick = {
                 offer = null
                 if (info.apkUrl != null) UpdateInstaller.download(context, info)
-                else openUpdateBrowser(context, info)
+                else if (!f52Build) openUpdateBrowser(context, info)
             }) {
-                Text(stringResource(if (info.apkUrl != null) R.string.phone_download_update else R.string.phone_open_release_page),
+                Text(if (f52Build) "应用内下载更新" else stringResource(if (info.apkUrl != null) R.string.phone_download_update else R.string.phone_open_release_page),
                     color = ElectricCyan)
             }
         },
         dismissButton = {
             Row {
-                if (info.apkUrl != null) TextButton(onClick = {
+                if (!f52Build && info.apkUrl != null) TextButton(onClick = {
                     offer = null
                     openUpdateBrowser(context, info)
                 }) { Text(stringResource(R.string.phone_update_browser), color = ElectricCyan) }
@@ -166,7 +167,7 @@ private fun InstallDialog(state: InstallState) {
         },
         dismissButton = {
             Row {
-                if (state is InstallState.Failed) TextButton(onClick = {
+                if (state is InstallState.Failed && !state.verification) TextButton(onClick = {
                     UpdateInstaller.close(context)
                     openUpdateBrowser(context, state.info)
                 }) { Text(stringResource(R.string.phone_update_browser), color = ElectricCyan) }

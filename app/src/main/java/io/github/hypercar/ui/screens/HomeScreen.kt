@@ -432,11 +432,17 @@ private fun F52LiveStatus(startup: StartupReadiness, snapshot: SessionSnapshot, 
     Spacer(Modifier.height(8.dp))
     fun fps(v: Double?) = v?.let { String.format(java.util.Locale.ROOT, "%.1f", it) } ?: "—"
     val sample = rate.takeIf { pipe.videoChannelReady }
-    Text("H.264   ·   采入 ${fps(sample?.source)}   /   发送 ${fps(sample?.sent)} FPS",
+    val path = when (pipe.currentVideoOutputMode) {
+        io.github.hypercar.core.VideoOutputMode.PASSTHROUGH -> "直通"
+        io.github.hypercar.core.VideoOutputMode.TRANSCODED -> "转码"
+        else -> "投屏"
+    }
+    Text("H.264 $path  ·  请求 ${pipe.requestedFps ?: "—"} FPS", style = style, color = TextPrimary)
+    Text("采入 ${fps(sample?.source)}   /   发送 ${fps(sample?.sent)} FPS",
         style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
     Text("发送近 10 秒 ${fps(sample?.average)}   ·   最佳 10 秒 ${fps(sample?.best)} FPS",
         style = style, color = TextSecondary)
-    Text("手机端统计，车机实际显示帧率未知", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+    Text("直通时源端可超出请求值，车机显示帧率未知", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
     val queue by HyperCarRepo.f52Queue.collectAsState()
     Text(if (queue.measured) "队列最长等待 ${queue.peakAgeMs} ms  ·  恢复 ${queue.recoveries} 次  ·  丢弃 ${queue.discarded} 帧"
          else "视频队列采样中", style = style, color = if (queue.recoveries > 0) AmberWarning else TextSecondary)
@@ -445,6 +451,17 @@ private fun F52LiveStatus(startup: StartupReadiness, snapshot: SessionSnapshot, 
         val note = if (HyperCarRepo.markF52ScreenExit()) "已标记，重连前请导出 F52 测试报告" else "请先开启诊断记录并连接车机"
         android.widget.Toast.makeText(context, note, android.widget.Toast.LENGTH_SHORT).show()
     }) { Text("标记切屏（停车测试）") }
+    if (live && pipe.videoChannelReady) {
+        Text(when (pipe.screenOwned) {
+            true -> "主屏已分配给投屏"
+            false -> "主屏由车机占用，等待归还"
+            null -> "主屏归属待确认"
+        }, style = style, color = TextSecondary)
+        TextButton(enabled = pipe.screenOwned == true, onClick = {
+            val note = if (HyperCarRepo.refreshF52Video()) "已请求关键帧，请观察车机画面" else "当前没有可刷新的宝马 CarWith 画面"
+            android.widget.Toast.makeText(context, note, android.widget.Toast.LENGTH_SHORT).show()
+        }) { Text("黑屏时刷新画面（停车测试）") }
+    }
 }
 
 @Composable

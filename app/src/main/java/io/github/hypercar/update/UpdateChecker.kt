@@ -61,7 +61,7 @@ sealed interface UpdateUiState {
 object UpdateCenter {
 
     internal const val F52_REPO = "WangZhen0525/hypercar"
-    internal const val F52_BASE = "0.1.0.701"
+    internal const val F52_BASE = "0.1.0.705"
     private const val F52_API = "https://api.github.com/repos/$F52_REPO/releases?per_page=30"
     private const val API = "https://api.github.com/repos/fw867/hypercar/releases/latest"
     private const val PREFS = "hypercar_update"

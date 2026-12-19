@@ -51,14 +51,47 @@ class CarMediaKeysTest {
 
     @Test fun combinedKeyUsesExplicitPlayerActionsOnlyWhenSupported() {
         val both = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE
-        assertEquals(0xB1, CarMediaKeys.resolve(0xCD, PlaybackState.STATE_PLAYING, both))
-        for (state in listOf(PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED)) {
-            assertEquals(0xB0, CarMediaKeys.resolve(0xCD, state, both))
+        for (toggle in listOf(0xCD, 0xE2)) {
+            assertTrue(CarMediaKeys.isToggle(toggle))
+            assertTrue(CarMediaKeys.playbackKey(toggle))
+            assertEquals(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, CarMediaKeys.keyCode(toggle))
+            assertEquals(0xB1, CarMediaKeys.resolve(toggle, PlaybackState.STATE_PLAYING, both))
+            for (state in listOf(PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED)) {
+                assertEquals(0xB0, CarMediaKeys.resolve(toggle, state, both))
+            }
+            for (state in listOf(null, PlaybackState.STATE_BUFFERING, PlaybackState.STATE_NONE, PlaybackState.STATE_ERROR))
+                assertEquals(0xCD, CarMediaKeys.resolve(toggle, state, both))
+            assertEquals(0xCD, CarMediaKeys.resolve(toggle, PlaybackState.STATE_PLAYING, PlaybackState.ACTION_PLAY))
+            assertEquals(0xCD, CarMediaKeys.resolve(toggle, PlaybackState.STATE_PAUSED, PlaybackState.ACTION_PLAY_PAUSE))
         }
-        for (state in listOf(null, PlaybackState.STATE_BUFFERING, PlaybackState.STATE_NONE, PlaybackState.STATE_ERROR))
-            assertEquals(0xCD, CarMediaKeys.resolve(0xCD, state, both))
-        assertEquals(0xCD, CarMediaKeys.resolve(0xCD, PlaybackState.STATE_PLAYING, PlaybackState.ACTION_PLAY))
-        assertEquals(0xCD, CarMediaKeys.resolve(0xCD, PlaybackState.STATE_PAUSED, PlaybackState.ACTION_PLAY_PAUSE))
+    }
+
+    @Test fun noTogglePauseResumesOnlyFromPausedWithPlayAction() {
+        val both = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE
+        assertTrue(CarMediaKeys.playbackKey(CarMediaKeys.PAUSE_NO_TOGGLE))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PAUSE, CarMediaKeys.keyCode(CarMediaKeys.PAUSE_NO_TOGGLE))
+        assertEquals(0xB0, CarMediaKeys.resolve(CarMediaKeys.PAUSE_NO_TOGGLE, PlaybackState.STATE_PAUSED, PlaybackState.ACTION_PLAY))
+        assertTrue(CarMediaKeys.requestsPlayback(CarMediaKeys.PAUSE_NO_TOGGLE, PlaybackState.STATE_PAUSED))
+        assertTrue(CarMediaKeys.canDeferResume(CarMediaKeys.PAUSE_NO_TOGGLE, PlaybackState.STATE_PAUSED, 500))
+        assertFalse(CarMediaKeys.canDeferResume(CarMediaKeys.PAUSE_NO_TOGGLE, PlaybackState.STATE_PAUSED, 1000))
+        assertEquals(CarMediaKeys.PAUSE_NO_TOGGLE, CarMediaKeys.resolve(CarMediaKeys.PAUSE_NO_TOGGLE, PlaybackState.STATE_PAUSED, PlaybackState.ACTION_PAUSE))
+        assertEquals(0xCD, CarMediaKeys.resolve(CarMediaKeys.PAUSE_NO_TOGGLE, PlaybackState.STATE_PAUSED, PlaybackState.ACTION_PLAY_PAUSE))
+        for (state in listOf(null, PlaybackState.STATE_PLAYING, PlaybackState.STATE_STOPPED, PlaybackState.STATE_BUFFERING, PlaybackState.STATE_NONE)) {
+            assertEquals(CarMediaKeys.PAUSE_NO_TOGGLE, CarMediaKeys.resolve(CarMediaKeys.PAUSE_NO_TOGGLE, state, both))
+            assertFalse(CarMediaKeys.requestsPlayback(CarMediaKeys.PAUSE_NO_TOGGLE, state))
+            assertFalse(CarMediaKeys.canDeferResume(CarMediaKeys.PAUSE_NO_TOGGLE, state, 0))
+        }
+    }
+
+    @Test fun noTogglePauseWithoutSelectedSessionFallsBackToSystemPlayPause() {
+        val resolved = CarMediaKeys.resolve(CarMediaKeys.PAUSE_NO_TOGGLE, null, 0L, hasSession = false)
+        assertEquals(0xCD, resolved)
+        assertFalse(CarMediaKeys.requestsPlayback(resolved, null))
+        var systemKey = 0
+        assertEquals("system-active-session", CarMediaKeys.dispatch(resolved, { false }, { systemKey = it }))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, systemKey)
+        // Explicit discrete 0xB1 never turns into a toggle even when no session is attached.
+        assertEquals(0xB1, CarMediaKeys.resolve(0xB1, null, 0L, hasSession = false))
     }
 
     @Test fun discreteCommandsAreNeverInvertedAndToggleDispatchesOnce() {

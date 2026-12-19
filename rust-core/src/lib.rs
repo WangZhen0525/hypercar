@@ -998,6 +998,19 @@ pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeCarWith
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeF52CarWithAction(
+    _env: JNIEnv, _class: JClass, owner: jlong, map: jboolean,
+) -> jboolean {
+    let mut accepted = false;
+    carwith_source::with_hub(owner as u64, |hub| {
+        if !hub.is_system_source() {
+            accepted = if map != 0 { hub.f52_map() } else { hub.request_keyframe(); true };
+        }
+    });
+    jboolean::from(accepted)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeCarWithReopenCurrent(
     _env: JNIEnv, _class: JClass, owner: jlong, ticket: jlong,
 ) -> jboolean {
@@ -1553,6 +1566,15 @@ pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeSendVoi
         JNI_TRUE
     } else { JNI_FALSE }
 }
+#[no_mangle]
+pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeSendPhoneKey(
+    _env: JNIEnv, _class: JClass, token: jlong, usage: jint,
+) -> jboolean {
+    if ENGINE.lock().as_ref().is_some_and(|h| !h.shutdown.requested() &&
+        h.voice_input.send_carwith_phone(token as u64, usage as u32)) {
+        JNI_TRUE
+    } else { JNI_FALSE }
+}
 
 pub(crate) fn emit_m2pro_audio(tts: bool, rate: u32, channels: u8, pcm: &[u8]) {
     use jni::objects::JValue;
@@ -1584,4 +1606,54 @@ pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeCancelM
         !h.shutdown.requested() && h.source_tx.send(engine::SourceEvent::CancelSelfAsr(token as u64)).is_ok()) {
         JNI_TRUE
     } else {JNI_FALSE}
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeToggleSelfVoice(
+    _env: JNIEnv, _class: JClass, owner: jlong,
+) -> jboolean {
+    if owner > 0 && ENGINE.lock().as_ref().is_some_and(|h|
+        owns_self_rendered_video(h.voice_input.token, owner, h.shutdown.requested()) &&
+        h.source_tx.send(engine::SourceEvent::ToggleSelfVoice).is_ok()) {
+        JNI_TRUE
+    } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeStartVoiceAudio(
+    _env: JNIEnv, _class: JClass, owner: jlong, rate: jint, channels: jint,
+) -> jboolean {
+    let Some((rate, channels)) = navigation_audio_format(rate, channels, None) else { return JNI_FALSE; };
+    if ENGINE.lock().as_ref().is_some_and(|h|
+        owns_self_rendered_video(h.voice_input.token, owner, h.shutdown.requested()) &&
+        h.source_tx.send(engine::SourceEvent::VoiceAudioInit { rate, channels, generation: None }).is_ok()) {
+        JNI_TRUE
+    } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativePushVoiceAudioPcm(
+    env: JNIEnv, _class: JClass, owner: jlong, pcm: JShortArray, rate: jint, channels: jint,
+) -> jboolean {
+    let Ok(len) = env.get_array_length(&pcm) else { return JNI_FALSE; };
+    let Some((rate, channels)) = navigation_audio_format(rate, channels, Some(len as usize)) else { return JNI_FALSE; };
+    let mut samples = vec![0i16; len as usize];
+    if env.get_short_array_region(&pcm, 0, &mut samples).is_err() { return JNI_FALSE; }
+    let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    if ENGINE.lock().as_ref().is_some_and(|h|
+        owns_self_rendered_video(h.voice_input.token, owner, h.shutdown.requested()) &&
+        h.source_tx.send(engine::SourceEvent::VoiceAudioData { rate, channels, data }).is_ok()) {
+        JNI_TRUE
+    } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_hypercar_core_RustCoreBridge_nativeStopVoiceAudio(
+    _env: JNIEnv, _class: JClass, owner: jlong,
+) -> jboolean {
+    if ENGINE.lock().as_ref().is_some_and(|h|
+        owns_self_rendered_video(h.voice_input.token, owner, h.shutdown.requested()) &&
+        h.source_tx.send(engine::SourceEvent::VoiceAudioStop).is_ok()) {
+        JNI_TRUE
+    } else { JNI_FALSE }
 }

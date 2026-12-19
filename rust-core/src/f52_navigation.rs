@@ -26,6 +26,17 @@ impl RoutePolicy {
     }
 }
 
+pub(crate) fn feedback_timeout(full: bool, retry_timeout: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(if full && retry_timeout { 5 } else { 3 })
+}
+
+#[test]
+fn extends_only_full_navigation_timeout_retry() {
+    for (full, retry, seconds) in [(false,false,3), (false,true,3), (true,false,3), (true,true,5)] {
+        assert_eq!(feedback_timeout(full, retry).as_secs(), seconds);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

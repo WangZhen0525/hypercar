@@ -210,16 +210,20 @@ fun AboutScreen(modifier: Modifier = Modifier) {
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         CapsuleButton(
-                            text = if (s.info.apkUrl != null) stringResource(R.string.phone_download_update) else stringResource(R.string.phone_open_release_page),
+                            text = when {
+                                f52Build -> "应用内下载更新"
+                                s.info.apkUrl != null -> stringResource(R.string.phone_download_update)
+                                else -> stringResource(R.string.phone_open_release_page)
+                            },
                             onClick = {
                                 if (s.info.apkUrl != null) UpdateInstaller.download(context, s.info)
-                                else openUrl(context, s.info.pageUrl)
+                                else if (!f52Build) openUrl(context, s.info.pageUrl)
                             },
                             modifier = Modifier.fillMaxWidth(),
                             filled = true,
                             containerColor = MintGreen,
                         )
-                        if (s.info.apkUrl != null) {
+                        if (!f52Build && s.info.apkUrl != null) {
                             Spacer(modifier = Modifier.height(8.dp))
                             CapsuleButton(text = stringResource(R.string.phone_update_browser),
                                 onClick = { openUpdateBrowser(context, s.info) },
@@ -248,7 +252,7 @@ fun AboutScreen(modifier: Modifier = Modifier) {
                     )
 
                     UpdateUiState.Idle -> Text(
-                        text = if (f52Build) "仅更新 F52 版。安装前会校验签名和文件完整性。"
+                        text = if (f52Build) "在应用内下载并校验 F52 安装包。首次请允许本应用安装未知应用，随后在系统安装页确认更新。"
                             else stringResource(R.string.phone_update_source_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,

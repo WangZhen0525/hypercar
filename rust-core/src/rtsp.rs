@@ -1139,9 +1139,14 @@ impl RtspChannel {
     }
 
     pub(crate) async fn request_feedback(&self, previous_failure: Option<FeedbackFailure>) -> Result<RtspMessage, RequestError> {
+        // Give only the F52 full-navigation retry extra time. Preserve the failure budget.
+        let retry = matches!(previous_failure, Some(FeedbackFailure::Timeout));
+        let full = retry && self.bound_modes().is_some_and(|m| m.lock().f52_full_nav);
+        let timeout = crate::f52_navigation::feedback_timeout(full, retry);
+        if full { crate::emit_log("F52-FEEDBACK: retry_ms=5000"); }
         let purpose = previous_failure.map_or(RequestPurpose::Ordinary, RequestPurpose::FeedbackRetry);
         self.request_resolved("POST", "/feedback", &[], "application/octet-stream", &[],
-            Duration::from_secs(3), None, purpose, None).await
+            timeout, None, purpose, None).await
     }
 
     pub(crate) async fn request_metrics(&self) -> Result<RtspMessage, RequestError> {

@@ -947,6 +947,7 @@ pub(super) async fn run(stream: TcpStream, events: mpsc::UnboundedSender<CarLife
     let mut theme = cfg.theme.as_ref().map(super::theme::ThemeSource::subscribe);
     let mut sent_theme = None;
     let mut next_reset = tokio::time::Instant::now();
+    let mut map = reset_request.map.subscribe();
     #[cfg(test)]
     { state.lock().probe_reset = Some(reset_request.clone()); }
     let mut navigation_diagnostics = super::navigation::Diagnostics::default();
@@ -1104,6 +1105,18 @@ pub(super) async fn run(stream: TcpStream, events: mpsc::UnboundedSender<CarLife
                     }
                 }
                 next_gps = tokio::time::Instant::now() + super::vehicle_gps::MIN_INTERVAL;
+                continue;
+            }
+            _ = map.changed(), if !system_plain => {
+                let press = *map.borrow_and_update();
+                if started && press.is_some_and(|at| at.elapsed() < Duration::from_millis(750)) {
+                    if !send_cmd(&mut wr, CMD_LAUNCH_MODE_MAP, &[]).await {
+                        return Err("CarWith MAP write failed".into());
+                    }
+                    emit_log("F52-MAP: tx=0x1801f");
+                } else {
+                    emit_log("F52-MAP: skipped=expired_or_inactive");
+                }
                 continue;
             }
             _ = display_updates.changed() => continue,
@@ -1533,7 +1546,17 @@ mod tests {
             assert!(queue.lock().is_empty(),"system CarLife must not receive CarWith phone operations");
             assert_eq!(local.pop(), Some(key));
         }
+        for key in [crate::consumer_hid::CARWITH_PHONE_HOOK, crate::consumer_hid::CARWITH_PHONE_DROP] {
+            crate::engine::route_display_key(Some(&hub),key,|key|local.push(key));
+            assert!(queue.lock().is_empty(),"system CarLife must not receive CarWith-only phone fallback");
+            assert!(local.is_empty(),"CarWith-only phone fallback must not reach local call control");
+        }
         hub.system_voice=None;
+        for (key,code) in [(crate::consumer_hid::CARWITH_PHONE_HOOK,2),(crate::consumer_hid::CARWITH_PHONE_DROP,3)] {
+            crate::engine::route_display_key(Some(&hub),key,|key|local.push(key));
+            assert!(local.is_empty());
+            assert_eq!(queue.lock().remove(0).bytes,[0,2,0,0,0,6,128,8,8,code]);
+        }
         hub.stop.cancel();
         crate::engine::route_display_key(Some(&hub),0xb0026,|key|local.push(key));
         assert!(queue.lock().is_empty());assert!(local.is_empty());

@@ -162,6 +162,20 @@ object HyperCarRepo {
     private val f52QueueState = MutableStateFlow(F52QueueStats())
     internal val f52Queue = f52QueueState.asStateFlow()
 
+    private val f52MapGate = F52MapGate()
+    private fun f52CarWithActive() = f52Build && sessionCarSource == "carwith" && isBmwId85CallSession()
+
+    internal fun refreshF52Video(): Boolean {
+        val attempt = connectionAttemptId
+        val snapshot = _snapshots.value
+        val pipe = snapshot.pipeline
+        if (!f52CarWithActive() || snapshot.connectionAttemptId != attempt ||
+            !pipe.active || !pipe.videoChannelReady || pipe.screenOwned != true) return false
+        val accepted = RustCoreBridge.nativeF52CarWithAction(attempt, false)
+        log("F52-REFRESH: accepted=$accepted written=${pipe.writtenFrames} source=${pipe.sourceUnits}")
+        return accepted
+    }
+
     internal fun markF52ScreenExit(): Boolean {
         if (!f52Build || !logRecording || !sessionLive.get()) return false
         log("F52-MARK: screen_exit=true mono_ns=${System.nanoTime()}")
@@ -5107,6 +5121,7 @@ object HyperCarRepo {
         val requestReceiver = PairingEvidence.receiverKey(requestPeer?.peer) ?: wifiReceiverKey()
         hudSessionEnabled = false
         io.github.hypercar.carui.CarSpeechValidation.cancel()
+        io.github.hypercar.voice.VoiceAssistantController.cancel()
         // Retire the UI and capture its map evidence before clearing the Link reader.
         // Display and encoder cleanup can block in shell calls, so it runs asynchronously.
         sessionUiJob?.cancel()
@@ -7269,6 +7284,7 @@ object HyperCarRepo {
         private var activationKey = ""
         private var activationReports = 0
         private val f52Meter = F52FrameMeter()
+        private var lastScreen: Pair<Long, Boolean?>? = null
         @Synchronized override fun onPipeline(json: String) {
             val next = io.github.hypercar.core.PipelineDiagnostics.parse(json) ?: return
             if (!sessionLive.get() || proactiveActivation.get()?.rejected == true) return
@@ -7290,6 +7306,11 @@ object HyperCarRepo {
             }
             if (_snapshots.value.pipeline == next) {
                 if (f52Build) {
+                    val screen = next.generation to next.screenOwned
+                    if (screen != lastScreen) {
+                        lastScreen = screen
+                        mediaLog.offer("F52-SCREEN: owner_phone=${next.screenOwned ?: "unknown"} requested=${next.requestedFps ?: 0} written=${next.writtenFrames} source=${next.sourceUnits}")
+                    }
                     if (!next.videoChannelReady || next.writtenFrames == 0L) {
                         frameState.value = null
                         f52Meter.clear()
@@ -7427,6 +7448,7 @@ object HyperCarRepo {
                     }
                     connectionDiagnostics.mark(diagnosticId, ConnectionDiagnostics.Stage.CONTROL_READY)
                     connectionDiagnostics.report().lastOrNull()?.let { log(it) }
+                    appContext()?.let { io.github.hypercar.carui.MusicNotificationListener.sync(it, forceLog = true) }
                     MusicBridge.onCarConnected(callbackOwner, diagnosticId, sessionCarSource)
                     streaming = true
                     val receiverName = knownReceiverName(
@@ -7622,7 +7644,14 @@ object HyperCarRepo {
         }
 
         override fun onReceiverUi(kind: String, payload: String) {
-            io.github.hypercar.carui.CarReceiverUi.handle(kind, payload, externalSource = sessionCarLifeMode)
+            val ui = io.github.hypercar.carui.CarReceiverUi
+            ui.handle(kind, payload, externalSource = sessionCarLifeMode)
+            val attempt = connectionAttemptId
+            if (f52CarWithActive() && f52MapGate.accept(attempt, kind, payload,
+                    ui.state.value.limits.blockMapApp, SystemClock.elapsedRealtime())) {
+                val accepted = RustCoreBridge.nativeF52CarWithAction(attempt, true)
+                log("F52-MAP: accepted=$accepted")
+            }
         }
 
         override fun onMediaKey(usage: Int) = prepareMediaKey(usage).invoke()
@@ -7668,16 +7697,28 @@ object HyperCarRepo {
 
         override fun onMicrophonePcm(owner: Long, token: Long, pcm: ByteArray, rate: Int, end: Boolean) {
             val attempt = connectionAttemptId
+            if (!sessionLive.get() || connectionAttemptId != attempt) return
+            if (owner != 0L && RustCoreBridge.nativeVoiceKeyToken() != owner) return
             appContext()?.let { context ->
-                io.github.hypercar.carui.CarSpeechValidation.receive(context, token, pcm, rate, end) {
-                    sessionLive.get() && connectionAttemptId == attempt && RustCoreBridge.nativeVoiceKeyToken() == owner
-                }
+                io.github.hypercar.voice.VoiceAssistantController.onCarMicrophonePcm(
+                    context = context,
+                    owner = owner,
+                    token = token,
+                    pcmBytes = pcm,
+                    rate = rate,
+                    end = end,
+                )
             }
         }
 
         override fun onVoiceAssistant() {
             val attempt = connectionAttemptId
-            if (sessionLive.get()) io.github.hypercar.carui.CarVoiceAssistant.wake {
+            if (!sessionLive.get()) return
+            if (SettingsStore.selfVoiceAssistantMode == "amap") {
+                appContext()?.let { io.github.hypercar.carui.MapController.wakeAmapVoice(it) }
+                return
+            }
+            io.github.hypercar.carui.CarVoiceAssistant.wake {
                 sessionLive.get() && connectionAttemptId == attempt
             }
         }
@@ -7749,6 +7790,34 @@ object HyperCarRepo {
             allowed
         }
         return null
+    }
+
+    /** Fallback for iAP2 AcceptCall/EndCall when Android InCallService is unbound (e.g. CarWith or notification calls). */
+    internal fun onIap2CallCommandFallback(
+        context: Context,
+        command: io.github.hypercar.iap2.Iap2CallCommand,
+        current: () -> Boolean,
+    ) {
+        val usage = when (command) {
+            is io.github.hypercar.iap2.Iap2CallCommand.Accept -> if (command.endAndAccept) return else 0xb0020
+            is io.github.hypercar.iap2.Iap2CallCommand.End -> 0xb0026
+            else -> return
+        }
+        val attempt = connectionAttemptId
+        if (!sessionLive.get() || !current()) return
+        if (sessionCarSource == "carwith") {
+            val token = RustCoreBridge.nativeVoiceKeyToken()
+            val queued = token != 0L && sessionLive.get() && connectionAttemptId == attempt && current() &&
+                RustCoreBridge.nativeSendPhoneKey(token, usage)
+            log("CALL-CONTROL: fallback source=carwith usage=0x${usage.toString(16)} queued=$queued")
+            return
+        }
+        val call = io.github.hypercar.carui.CarCallPopup.current(context)
+        val action = call?.hidAction(usage)
+        if (call != null && action != null) {
+            call.dispatch(context, action) { sessionLive.get() && connectionAttemptId == attempt && current() }
+            log("CALL-CONTROL: fallback source=$sessionCarSource action=$action state=${call.state}")
+        }
     }
 
     private fun appContext(): android.content.Context? = appCtx
@@ -9086,6 +9155,28 @@ object HyperCarRepo {
         }
     }
 
+    internal fun formatExportLogText(
+        stamp: String,
+        appVersion: String,
+        systemSummary: String,
+        logs: List<String>,
+        report: List<String> = emptyList(),
+        previousMedia: List<String> = emptyList(),
+        certificates: List<MfiCertificateExports.Sample> = emptyList(),
+    ): String = buildString {
+        appendLine("# HyperCar 调试日志  导出于 $stamp")
+        appendLine("# 应用 $appVersion")
+        appendLine("# 设备 $systemSummary")
+        appendLine("# 说明：以下时间戳为本机时间；保留的落盘日志（含上一份轮转，读取失败时回退当前日志）共 ${logs.size} 行")
+        appendLine("# 连接摘要：CONTROL_READY=控制就绪；VIDEO_WRITING=已有视频写出；均不代表车机已进入桌面或实际出声")
+        appendLine("# ACTIVATION-GAP/PIPELINE.activation_gaps 分别核对邀请、iAP2、资源、主屏及媒体；Wi-Fi iAP2 未就绪是独立观察，不强制套用所有接收端")
+        report.forEach { appendLine("# $it") }
+        previousMedia.forEach { appendLine("# SAVED_MEDIA $it") }
+        appendLine()
+        logs.forEach { appendLine(it) }
+        certificates.forEach { it.appendTo(this) }
+    }
+
     /** 写 `Download/HyperCar/hypercar-log-<时间戳>.txt`；Android 10+ 走 MediaStore 免权限。 */
     private fun writeDownloadsFile(logs: List<String>, report: List<String>, previousMedia: List<String>,
                                    certificates: List<MfiCertificateExports.Sample>, f52: Boolean = false): Result<String> = runCatching {
@@ -9093,24 +9184,18 @@ object HyperCarRepo {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
             .format(java.util.Date())
         val name = if (f52) "F52-TEST-$stamp.txt" else "hypercar-log-$stamp.txt"
-        val text = buildString {
-            if (f52) {
-                appendLine("# HyperCar F52 " + io.github.hypercar.BuildConfig.VERSION_NAME)
-                logs.forEach { appendLine(it) }
-                return@buildString
-            }
-            appendLine("# HyperCar 调试日志  导出于 $stamp")
-            appendLine("# 应用 ${DeviceInfo.appVersion(ctx)}")
-            appendLine("# 设备 ${DeviceInfo.systemSummary()}")
-            appendLine("# 说明：以下时间戳为本机时间；保留的落盘日志（含上一份轮转，读取失败时回退当前日志）共 ${logs.size} 行")
-            appendLine("# 连接摘要：CONTROL_READY=控制就绪；VIDEO_WRITING=已有视频写出；均不代表车机已进入桌面或实际出声")
-            appendLine("# ACTIVATION-GAP/PIPELINE.activation_gaps 分别核对邀请、iAP2、资源、主屏及媒体；Wi-Fi iAP2 未就绪是独立观察，不强制套用所有接收端")
-            report.forEach { appendLine("# $it") }
-            previousMedia.forEach { appendLine("# SAVED_MEDIA $it") }
-            appendLine()
+        val text = if (f52) buildString {
+            appendLine("# HyperCar F52 " + io.github.hypercar.BuildConfig.VERSION_NAME)
             logs.forEach { appendLine(it) }
-            certificates.forEach { it.appendTo(this) }
-        }
+        } else formatExportLogText(
+            stamp = stamp,
+            appVersion = DeviceInfo.appVersion(ctx),
+            systemSummary = DeviceInfo.systemSummary(),
+            logs = logs,
+            report = report,
+            previousMedia = previousMedia,
+            certificates = certificates,
+        )
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)

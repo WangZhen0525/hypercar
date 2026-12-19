@@ -6,7 +6,7 @@ internal val f52Build = io.github.hypercar.BuildConfig.APPLICATION_ID.endsWith("
 internal object F52NavigationReport {
     private val prefix = Regex("""^(\d\d:\d\d:\d\d\.\d{3})\s+([A-Z0-9-]+): (.*)$""")
     private val fields = Regex("""\b([A-Za-z_][A-Za-z_0-9]*)=(Some\(\d+\)|0x[0-9a-fA-F]+|[0-9.-]+|true|false|phone|receiver|unknown|independent_path|waiting_for_audio_path|after_setup|retained_prompt|silence_timeout|start|no_control_port|firstNonSilentPCM|stop|init|connected|connecting|disconnecting|disconnected|not_connected_reported|OFFHOOK|IDLE|RINGING|ACTIVE|call_state|profile_snapshot|hfp_profile|sco_audio|disable_bluetooth_written|phone_state_access|acl|AudioOnly|Standard|Full)(?=\s|;|$)""")
-    private val keys = setOf("full","written","accepted","previous","hfp","a2dp","action","screen_exit","policy","independent","dropped_frames","oldest_ms",
+    private val keys = setOf("tx","retry_ms","full","written","accepted","previous","hfp","a2dp","action","screen_exit","policy","independent","dropped_frames","oldest_ms",
         "queued_frames","oldest_queue_ms","max_dequeued_age_ms","mono_ms","revision","naviMode","modeType","event","permission","profile_reported","sco","skip_disable","wifi","mhz","dbm",
         "source","sent","elapsedMs","avg10","best10","total","durationMs","requested","receiverDuck","monoNs","mono_ns","navStream","navEpoch","prompt",
         "nonzeroInput","localPackets","type","audioFormat","audioLatencyMs","rtsp_status","setup_started",
@@ -27,6 +27,7 @@ internal object F52NavigationReport {
             }
             val (time, tag, body) = prefix.matchEntire(line)?.destructured ?: continue
             val detail = when (tag) {
+                "F52-MAP", "F52-SCREEN", "F52-FEEDBACK", "F52-REFRESH",
                 "F52-DECL", "F52-BEFORE", "F52-ROUTE", "F52-MARK", "CARWITH-NAV", "MAP-NAV-EVENT" -> ""
                 "VIDEO-QUEUE" -> {
                     queue = queue.observe("$tag: $body")
